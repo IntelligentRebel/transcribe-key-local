@@ -40,9 +40,10 @@ def setup_logging(config_manager: ConfigManager):
     
     formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     
-    if log_config['file']['enabled']:
-        whisperkey_dir = get_user_app_data_path()
-        log_file_path = os.path.join(whisperkey_dir, log_config['file']['filename'])
+    log_file_path = os.path.join(get_user_app_data_path(), log_config['file']['filename'])
+    if not log_config['file']['enabled']:
+        _remove_stale_log_file(os.path.join(get_user_app_data_path(), os.path.basename(log_config['file']['filename'])))
+    else:
         file_handler = logging.FileHandler(log_file_path, encoding='utf-8')
         file_handler.setLevel(getattr(logging, log_config['level']))
         file_handler.setFormatter(formatter)
@@ -55,6 +56,13 @@ def setup_logging(config_manager: ConfigManager):
         console_handler.setFormatter(formatter)
         console_handler.addFilter(lambda record: not getattr(record, 'console_handled', False))
         root_logger.addHandler(console_handler)
+
+def _remove_stale_log_file(log_file_path: str):
+    try:
+        if os.path.isfile(log_file_path):
+            os.remove(log_file_path)
+    except OSError:
+        pass
 
 def setup_exception_handler():
     def exception_handler(exc_type, exc_value, exc_traceback):

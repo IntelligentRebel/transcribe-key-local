@@ -149,7 +149,7 @@ Delete this file and restart app to reset to defaults.
 | `clipboard.type_auto_enter_delay_per_100_chars` | `0.1` | Extra ENTER delay per 100 typed chars (seconds) |
 | **Logging** |||
 | `logging.level` | `INFO` | DEBUG/INFO/WARNING/ERROR/CRITICAL |
-| `logging.file.enabled` | `true` | Write to app.log |
+| `logging.file.enabled` | `false` | Write technical details to app.log (off by default; when off, an old app.log is deleted at startup) |
 | `logging.log_transcriptions` | `false` | Include transcribed text in log (privacy) |
 | `logging.console.enabled` | `true` | Print to console |
 | `logging.console.level` | `WARNING` | Console verbosity |

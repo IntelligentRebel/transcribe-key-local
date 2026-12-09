@@ -186,8 +186,9 @@ class SystemTray:
                 menu_items.append(pystray.MenuItem("Show Console", self._show_console, default=True))
                 menu_items.append(pystray.Menu.SEPARATOR)
 
+            log_file_enabled = self.config_manager.get_logging_config()['file']['enabled']
             menu_items += [
-                pystray.MenuItem("Open log file...", self._open_log_file),
+                pystray.MenuItem("Open log file...", self._open_log_file) if log_file_enabled else None,
                 pystray.MenuItem("Open model cache...", self._open_model_cache),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Open config folder...", self._open_config_folder),

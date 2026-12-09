@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Changed
 - Windows hotkeys: `Ctrl+Win` starts and stops (no more lone `Ctrl` stop, which fired on `Ctrl+Tab`); `Shift+Win` stops, pastes and sends Enter (was `Alt`, which fired on `Alt+Tab`); the command hotkey also stops command mode when pressed again
 - Installer renamed `transcribe-key.bat` (was `install-windows.bat`); it installs and updates, closes a running Transcribe Key before updating and keeps the installed PyTorch on updates
+- No log file by default (`logging.file.enabled: false`); a leftover app.log is deleted at startup and logging settings are no longer imported from Whisper Key
 - Security hardening after an independent review (clipboard history exclusion, safetensors-only loading, installer path validation)
 
 ### Added

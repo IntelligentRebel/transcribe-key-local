@@ -218,8 +218,10 @@ logging: # Logging Configuration
     level: INFO
 
     # Log file settings
+    # Off by default: the log only holds technical details (hotkey presses, timings, devices), useful for troubleshooting
+    # When off, any app.log left from an earlier run is deleted at startup
     file:
-        enabled: true
+        enabled: false
         filename: app.log
 
     # Log transcription text content to log file
