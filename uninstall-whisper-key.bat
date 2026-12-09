@@ -32,11 +32,13 @@ $pyappData = Join-Path $localAppData 'pyapp\data'
 $pyappApp = Join-Path $pyappData 'whisper-key-local'
 if (Test-Path -LiteralPath $pyappApp -PathType Container) {
     $targets.Add($pyappApp)
-    $otherApps = @(Get-ChildItem -LiteralPath $pyappData -Directory -Force | Where-Object { $_.Name -ne 'whisper-key-local' })
     $pyappCache = Join-Path $localAppData 'pyapp\cache'
-    if ($otherApps.Count -eq 0 -and (Test-Path -LiteralPath $pyappCache -PathType Container)) {
-        $targets.Add($pyappCache)
-    }
+    try {
+        $otherApps = @(Get-ChildItem -LiteralPath $pyappData -Force -ErrorAction Stop | Where-Object { $_.Name -ne 'whisper-key-local' })
+        if ($otherApps.Count -eq 0 -and (Test-Path -LiteralPath $pyappCache -PathType Container)) {
+            $targets.Add($pyappCache)
+        }
+    } catch { }
 }
 
 $hub = Join-Path $userHome '.cache\huggingface\hub'
@@ -60,7 +62,9 @@ $exeFolders = @((Join-Path $userHome 'Downloads'), [Environment]::GetFolderPath(
 try { $exeFolders += (New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path } catch { }
 foreach ($folder in ($exeFolders | Where-Object { $_ } | Select-Object -Unique)) {
     if (Test-Path -LiteralPath $folder -PathType Container) {
-        Get-ChildItem -LiteralPath $folder -File -Force -Filter 'whisper-key*.exe' | ForEach-Object { $targets.Add($_.FullName) }
+        Get-ChildItem -LiteralPath $folder -File -Force -Filter 'whisper-key*.exe' |
+            Where-Object { $_.Name -match '^whisper-key(-hideable)?( \(\d+\))?\.exe$' } |
+            ForEach-Object { $targets.Add($_.FullName) }
     }
 }
 
