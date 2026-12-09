@@ -1,14 +1,18 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions DisableDelayedExpansion
 title Transcribe Key - installer
 
 set "SOURCE=https://github.com/IntelligentRebel/transcribe-key-local/archive/refs/heads/master.zip"
-if exist "%~dp0pyproject.toml" set "SOURCE=%~dp0."
+set "LOCAL_SOURCE="
+if exist "%~dp0pyproject.toml" set "LOCAL_SOURCE=%~dp0."
 set "MODEL=CohereLabs/cohere-transcribe-2.0"
 set "SETTINGS_DIR=%APPDATA%\transcribekey"
 set "LOCATION_FILE=%SETTINGS_DIR%\install-location.txt"
-set "OLD_DEFAULT=%LOCALAPPDATA%\TranscribeKey"
+set "OLD_DEFAULT="
+if defined LOCALAPPDATA set "OLD_DEFAULT=%LOCALAPPDATA%\TranscribeKey"
 set "NEEDED_GB=12"
+set "ORIG_TEMP=%TEMP%"
+set "ORIG_TMP=%TMP%"
 
 echo.
 echo === Transcribe Key installer ===
@@ -19,7 +23,9 @@ if exist "%LOCATION_FILE%" set /p DEFAULT_DIR=<"%LOCATION_FILE%"
 if defined DEFAULT_DIR goto :ask_folder
 set "BEST_DRIVE="
 for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Sort-Object FreeSpace -Descending | Select-Object -First 1).DeviceID"`) do set "BEST_DRIVE=%%D"
-if defined BEST_DRIVE (set "DEFAULT_DIR=%BEST_DRIVE%\TranscribeKey") else (set "DEFAULT_DIR=%OLD_DEFAULT%")
+set "DEFAULT_DIR=C:\TranscribeKey"
+if defined OLD_DEFAULT set "DEFAULT_DIR=%OLD_DEFAULT%"
+if defined BEST_DRIVE set "DEFAULT_DIR=%BEST_DRIVE%\TranscribeKey"
 
 :ask_folder
 echo Everything goes in one folder: Python environment, PyTorch, models and temporary downloads.
@@ -30,32 +36,39 @@ set "APP_DIR="
 set /p "APP_DIR=Install folder [%DEFAULT_DIR%]: "
 if not defined APP_DIR set "APP_DIR=%DEFAULT_DIR%"
 set "APP_DIR=%APP_DIR:"=%"
-if "%APP_DIR:~-1%"=="\" set "APP_DIR=%APP_DIR:~0,-1%"
-if not "%APP_DIR:~1,1%"==":" (
-    echo Please type a full path such as E:\TranscribeKey
-    echo.
-    goto :ask_folder
-)
-if not exist "%APP_DIR:~0,2%\" (
-    echo Drive %APP_DIR:~0,2% does not exist.
-    echo.
-    goto :ask_folder
-)
+set "CANON="
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$raw = $env:APP_DIR; if ($raw -notmatch '^[A-Za-z]:\\') { exit 1 }; $full = [IO.Path]::GetFullPath($raw).TrimEnd('\'); if ($full -match '^[A-Za-z]:\\[\w .\-\\]+$') { $full } else { exit 1 }"`) do set "CANON=%%P"
+if not defined CANON goto :bad_folder
+set "APP_DIR=%CANON%"
+if not exist "%APP_DIR:~0,2%\" goto :bad_drive
 
 set "FREE_GB="
-for /f "usebackq delims=" %%F in (`powershell -NoProfile -Command "[math]::Floor((Get-PSDrive -Name '%APP_DIR:~0,1%').Free / 1GB)"`) do set "FREE_GB=%%F"
+for /f "usebackq delims=" %%F in (`powershell -NoProfile -Command "[math]::Floor((Get-PSDrive -Name $env:APP_DIR.Substring(0,1)).Free / 1GB)"`) do set "FREE_GB=%%F"
 if not defined FREE_GB goto :create_folder
 if %FREE_GB% GEQ %NEEDED_GB% goto :create_folder
 echo Only %FREE_GB% GB free on %APP_DIR:~0,2%, about %NEEDED_GB% GB are needed.
 choice /c YN /m "Install there anyway"
-if errorlevel 2 (
-    echo.
-    goto :ask_folder
-)
+if errorlevel 2 goto :ask_again
+if not errorlevel 1 goto :ask_again
+goto :create_folder
+
+:bad_folder
+echo Please type a full folder path such as E:\TranscribeKey (letters, digits, spaces, dots, dashes and underscores only, not a drive root).
+echo.
+goto :ask_folder
+
+:bad_drive
+echo Drive %APP_DIR:~0,2% does not exist.
+echo.
+goto :ask_folder
+
+:ask_again
+echo.
+goto :ask_folder
 
 :create_folder
 if not exist "%APP_DIR%" mkdir "%APP_DIR%"
-if not exist "%APP_DIR%" (
+if not exist "%APP_DIR%\" (
     echo Cannot create %APP_DIR%
     echo.
     goto :ask_folder
@@ -65,20 +78,29 @@ if not exist "%SETTINGS_DIR%" mkdir "%SETTINGS_DIR%"
 
 set "VENV=%APP_DIR%\venv"
 set "PY=%VENV%\Scripts\python.exe"
+set "WORK_TMP=%APP_DIR%\.install-tmp"
 set "HF_HOME=%APP_DIR%\models"
 set "HF_HUB_CACHE=%APP_DIR%\models\hub"
-set "TEMP=%APP_DIR%\tmp"
-set "TMP=%APP_DIR%\tmp"
 set "PIP_NO_CACHE_DIR=1"
 if not exist "%HF_HOME%" mkdir "%HF_HOME%"
-if not exist "%TEMP%" mkdir "%TEMP%"
+if exist "%WORK_TMP%" rd /s /q "%WORK_TMP%"
+mkdir "%WORK_TMP%"
+set "TEMP=%WORK_TMP%"
+set "TMP=%WORK_TMP%"
 
 echo.
 echo Install folder: %APP_DIR%
-echo Source: %SOURCE%
 echo.
 
 call :offer_old_cleanup
+
+set "PACKAGE=%LOCAL_SOURCE%"
+if defined LOCAL_SOURCE goto :source_ready
+set "PACKAGE=%WORK_TMP%\transcribe-key-local.zip"
+echo Downloading Transcribe Key from %SOURCE%
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri $env:SOURCE -OutFile $env:PACKAGE; '   SHA-256: ' + (Get-FileHash -Algorithm SHA256 $env:PACKAGE).Hash"
+if errorlevel 1 goto :fail
+:source_ready
 
 if exist "%PY%" goto :venv_ready
 
@@ -121,9 +143,9 @@ echo [2/5] Installing PyTorch from %TORCH_INDEX% (about 3 GB with CUDA, be patie
 if errorlevel 1 goto :fail
 
 echo [3/5] Installing Transcribe Key...
-"%PY%" -m pip install --upgrade "%SOURCE%"
+"%PY%" -m pip install --upgrade "%PACKAGE%"
 if errorlevel 1 goto :fail
-"%PY%" -m pip install --quiet --force-reinstall --no-deps "%SOURCE%"
+"%PY%" -m pip install --quiet --force-reinstall --no-deps "%PACKAGE%"
 if errorlevel 1 goto :fail
 
 echo [4/5] Checking GPU support...
@@ -134,22 +156,25 @@ if errorlevel 3 if "%HAS_NVIDIA%"=="1" (
 )
 
 echo [5/5] Downloading the Cohere Transcribe 2.0 model into %HF_HOME% (about 4.3 GB, skipped if already there)...
-"%PY%" -c "from transformers import AutoProcessor, AutoModelForSpeechSeq2Seq; AutoProcessor.from_pretrained('%MODEL%'); AutoModelForSpeechSeq2Seq.from_pretrained('%MODEL%', dtype='bfloat16'); print('   Model ready')"
+"%PY%" -c "from transformers import AutoProcessor, AutoModelForSpeechSeq2Seq; AutoProcessor.from_pretrained('%MODEL%', trust_remote_code=False); AutoModelForSpeechSeq2Seq.from_pretrained('%MODEL%', dtype='bfloat16', use_safetensors=True, trust_remote_code=False); print('   Model ready')"
 if errorlevel 1 (
     echo    Model download failed. It will be retried when Transcribe Key starts.
 )
 
-rd /s /q "%APP_DIR%\tmp" >nul 2>&1
+set "TEMP=%ORIG_TEMP%"
+set "TMP=%ORIG_TMP%"
+rd /s /q "%WORK_TMP%" >nul 2>&1
 
 set "EXE=%VENV%\Scripts\transcribe-key.exe"
 set "ICON=%VENV%\Lib\site-packages\whisper_key\platform\windows\assets\whisperkey-icon.ico"
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -Command ^
   "$shell = New-Object -ComObject WScript.Shell;" ^
   "foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {" ^
   "  $link = $shell.CreateShortcut((Join-Path $dir 'Transcribe Key.lnk'));" ^
   "  $link.TargetPath = $env:EXE; $link.WorkingDirectory = $env:APP_DIR;" ^
   "  if (Test-Path $env:ICON) { $link.IconLocation = $env:ICON };" ^
   "  $link.Save() }"
+if errorlevel 1 echo    Could not create the shortcuts. Start "%EXE%" directly.
 
 echo.
 echo Done. Start "Transcribe Key" from the desktop or the Start menu.
@@ -159,30 +184,38 @@ pause
 exit /b 0
 
 :offer_old_cleanup
-set "OLD_HUB=%USERPROFILE%\.cache\huggingface\hub"
-set "OLD_MAIN=%OLD_HUB%\models--CohereLabs--cohere-transcribe-2.0"
-set "OLD_NANO=%OLD_HUB%\models--CohereLabs--cohere-transcribe-2.0-nano"
-set "HAS_OLD_DIR=0"
-if /i not "%APP_DIR%"=="%OLD_DEFAULT%" if exist "%OLD_DEFAULT%" set "HAS_OLD_DIR=1"
-set "HAS_OLD=%HAS_OLD_DIR%"
-if exist "%OLD_MAIN%" set "HAS_OLD=1"
-if exist "%OLD_NANO%" set "HAS_OLD=1"
-if "%HAS_OLD%"=="0" exit /b 0
-echo Files from an earlier Transcribe Key install were found on C:
-if "%HAS_OLD_DIR%"=="1" echo    %OLD_DEFAULT%
-if exist "%OLD_MAIN%" echo    %OLD_MAIN%
-if exist "%OLD_NANO%" echo    %OLD_NANO%
+set "OLD_DIR_TARGET="
+if defined OLD_DEFAULT if exist "%OLD_DEFAULT%\" set "OLD_DIR_TARGET=%OLD_DEFAULT%"
+if not defined OLD_DIR_TARGET goto :old_dir_checked
+set "OVERLAP=1"
+for /f "usebackq delims=" %%R in (`powershell -NoProfile -Command "$a = [IO.Path]::GetFullPath($env:APP_DIR).TrimEnd('\') + '\'; $o = [IO.Path]::GetFullPath($env:OLD_DIR_TARGET).TrimEnd('\') + '\'; $c = [StringComparison]::OrdinalIgnoreCase; if ($a.StartsWith($o, $c) -or $o.StartsWith($a, $c)) { 1 } else { 0 }"`) do set "OVERLAP=%%R"
+if not "%OVERLAP%"=="0" set "OLD_DIR_TARGET="
+:old_dir_checked
+set "OLD_MAIN="
+set "OLD_NANO="
+if not defined USERPROFILE goto :old_models_checked
+if exist "%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0\" set "OLD_MAIN=%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0"
+if exist "%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0-nano\" set "OLD_NANO=%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0-nano"
+:old_models_checked
+if not defined OLD_DIR_TARGET if not defined OLD_MAIN if not defined OLD_NANO exit /b 0
+echo Files from an earlier Transcribe Key install were found:
+if defined OLD_DIR_TARGET echo    %OLD_DIR_TARGET%
+if defined OLD_MAIN echo    %OLD_MAIN%
+if defined OLD_NANO echo    %OLD_NANO%
 echo Your other Hugging Face models are not touched.
-choice /c YN /m "Delete these folders to free space on C:"
+choice /c YN /m "Delete these folders to free space"
 if errorlevel 2 exit /b 0
-if "%HAS_OLD_DIR%"=="1" rd /s /q "%OLD_DEFAULT%"
-if exist "%OLD_MAIN%" rd /s /q "%OLD_MAIN%"
-if exist "%OLD_NANO%" rd /s /q "%OLD_NANO%"
+if not errorlevel 1 exit /b 0
+if defined OLD_DIR_TARGET rd /s /q "%OLD_DIR_TARGET%"
+if defined OLD_MAIN rd /s /q "%OLD_MAIN%"
+if defined OLD_NANO rd /s /q "%OLD_NANO%"
 echo    Deleted.
 echo.
 exit /b 0
 
 :fail
+set "TEMP=%ORIG_TEMP%"
+set "TMP=%ORIG_TMP%"
 echo.
 echo Installation failed. Scroll up for the error.
 pause

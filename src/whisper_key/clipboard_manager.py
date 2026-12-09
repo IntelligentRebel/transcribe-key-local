@@ -116,14 +116,14 @@ class ClipboardManager:
             if not self.copy_text(text):
                 return False
 
-            time.sleep(self.paste_pre_paste_delay)
-            keyboard.send_hotkey(*self.paste_keys)
-
-            print(f"   ✓ Auto-pasted via key simulation")
-
-            if original_content is not None:
-                time.sleep(self.paste_clipboard_restore_delay)
-                clipboard.copy_private(original_content)
+            try:
+                time.sleep(self.paste_pre_paste_delay)
+                keyboard.send_hotkey(*self.paste_keys)
+                print(f"   ✓ Auto-pasted via key simulation")
+            finally:
+                if original_content is not None:
+                    time.sleep(self.paste_clipboard_restore_delay)
+                    clipboard.copy_private(original_content)
 
             return True
 

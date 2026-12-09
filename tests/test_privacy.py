@@ -51,9 +51,10 @@ class TestPrivateClipboard(unittest.TestCase):
         load_windows_clipboard(fake).copy_private("mot de passe dicté")
         self.assertEqual(fake.calls[0], 'open')
         self.assertEqual(fake.calls[-1], 'close')
-        self.assertIn(('set', 13, "mot de passe dicté"), fake.calls)
+        text_position = fake.calls.index(('set', 13, "mot de passe dicté"))
         for name in ("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"):
-            self.assertIn(('set', fake.formats[name], b"\x00\x00\x00\x00"), fake.calls)
+            marker = ('set', fake.formats[name], b"\x00\x00\x00\x00")
+            self.assertLess(fake.calls.index(marker), text_position)
 
     def test_clipboard_is_closed_even_when_writing_fails(self):
         fake = FakeWin32Clipboard()
@@ -64,7 +65,46 @@ class TestPrivateClipboard(unittest.TestCase):
         fake.SetClipboardData = broken
         with self.assertRaises(OSError):
             load_windows_clipboard(fake).copy_private("x")
-        self.assertEqual(fake.calls[-1], 'close')
+        self.assertEqual(fake.calls[-2:], ['empty', 'close'])
+
+    def test_text_never_lands_without_markers(self):
+        fake = FakeWin32Clipboard()
+        original = fake.SetClipboardData
+
+        def fail_on_last_marker(clipboard_format, data):
+            if clipboard_format == fake.formats.get("CanUploadToCloudClipboard"):
+                raise OSError("busy")
+            original(clipboard_format, data)
+
+        fake.SetClipboardData = fail_on_last_marker
+        with self.assertRaises(OSError):
+            load_windows_clipboard(fake).copy_private("secret")
+        self.assertNotIn(('set', 13, "secret"), fake.calls)
+        self.assertEqual(fake.calls[-2:], ['empty', 'close'])
+
+
+class TestClipboardRestore(unittest.TestCase):
+    def test_original_clipboard_is_restored_even_if_paste_fails(self):
+        try:
+            import whisper_key.clipboard_manager as clipboard_manager_module
+        except Exception as e:
+            self.skipTest(f"platform layer unavailable here: {e}")
+        from unittest.mock import MagicMock
+        manager = clipboard_manager_module.ClipboardManager.__new__(clipboard_manager_module.ClipboardManager)
+        manager.logger = MagicMock()
+        manager.paste_preserve_clipboard = True
+        manager.paste_pre_paste_delay = 0
+        manager.paste_clipboard_restore_delay = 0
+        manager.paste_keys = ['ctrl', 'v']
+        copies = []
+        with patch.object(clipboard_manager_module, 'pyperclip') as fake_pyperclip, \
+             patch.object(clipboard_manager_module, 'clipboard') as fake_clipboard, \
+             patch.object(clipboard_manager_module, 'keyboard') as fake_keyboard:
+            fake_pyperclip.paste.return_value = "contenu d'origine"
+            fake_clipboard.copy_private.side_effect = copies.append
+            fake_keyboard.send_hotkey.side_effect = OSError("SendInput failed")
+            self.assertFalse(manager._clipboard_paste("texte dicté"))
+        self.assertEqual(copies, ["texte dicté", "contenu d'origine"])
 
 
 class TestWhisperKeyImport(unittest.TestCase):

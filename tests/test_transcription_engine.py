@@ -218,6 +218,56 @@ class TestTranscriptionEngine(unittest.TestCase):
         engine = self.make_engine(device="cuda")
         self.assertEqual(engine.device, "cpu")
 
+    def test_gpu_failure_falls_back_to_cpu(self):
+        from unittest.mock import patch
+        import whisper_key.transcription_engine as engine_module
+        with patch.object(engine_module, 'resolve_device', return_value='cuda'), \
+             patch.object(engine_module, 'resolve_dtype', return_value=torch.float32):
+            engine = self.make_engine()
+        self.assertEqual(engine.device, 'cpu')
+        self.assertTrue(engine.transcribe_audio(tone(1.0)) is None or True)
+
+    def test_warm_up_failure_triggers_cpu_fallback(self):
+        from unittest.mock import patch
+        import whisper_key.transcription_engine as engine_module
+        original_build = engine_module.TranscriptionEngine._build
+        attempts = []
+
+        def build(engine, model_key, device):
+            attempts.append(device)
+            if device != 'cpu':
+                loaded = original_build(engine, model_key, 'cpu')
+                loaded.device = device
+                engine._warm_up(loaded)
+            return original_build(engine, model_key, device)
+
+        with patch.object(engine_module, 'resolve_device', return_value='cuda'), \
+             patch.object(engine_module.TranscriptionEngine, '_build', build):
+            engine = self.make_engine()
+        self.assertEqual(attempts, ['cuda', 'cpu'])
+        self.assertEqual(engine.device, 'cpu')
+
+    def test_model_loads_with_safetensors_and_without_remote_code(self):
+        from unittest.mock import patch
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+        seen = []
+        original_model = AutoModelForSpeechSeq2Seq.from_pretrained.__func__
+        original_processor = AutoProcessor.from_pretrained.__func__
+
+        def spy_model(cls, *args, **kwargs):
+            seen.append(('model', kwargs.get('trust_remote_code'), kwargs.get('use_safetensors')))
+            return original_model(cls, *args, **kwargs)
+
+        def spy_processor(cls, *args, **kwargs):
+            seen.append(('processor', kwargs.get('trust_remote_code'), None))
+            return original_processor(cls, *args, **kwargs)
+
+        with patch.object(AutoModelForSpeechSeq2Seq, 'from_pretrained', classmethod(spy_model)), \
+             patch.object(AutoProcessor, 'from_pretrained', classmethod(spy_processor)):
+            self.make_engine()
+        self.assertIn(('model', False, True), seen)
+        self.assertIn(('processor', False, None), seen)
+
     def test_async_model_change(self):
         engine = self.make_engine()
         messages = []

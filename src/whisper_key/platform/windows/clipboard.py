@@ -26,8 +26,14 @@ def copy_private(text: str):
     _open_clipboard()
     try:
         win32clipboard.EmptyClipboard()
-        win32clipboard.SetClipboardData(win32clipboard.CF_UNICODETEXT, text)
         for format_name, value in _PRIVACY_FORMATS:
             win32clipboard.SetClipboardData(win32clipboard.RegisterClipboardFormat(format_name), value)
+        win32clipboard.SetClipboardData(win32clipboard.CF_UNICODETEXT, text)
+    except Exception:
+        try:
+            win32clipboard.EmptyClipboard()
+        except Exception:
+            pass
+        raise
     finally:
         win32clipboard.CloseClipboard()

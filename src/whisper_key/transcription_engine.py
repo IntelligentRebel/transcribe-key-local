@@ -15,7 +15,7 @@ WARMUP_SECONDS = 1.0
 SAMPLE_RATE = 16000
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 
 def _import_torch():
@@ -157,10 +157,11 @@ class TranscriptionEngine:
             pass
 
     def _from_pretrained(self, loader, source: str, **kwargs):
+        kwargs["trust_remote_code"] = False
         self._set_progress_bars(False)
         try:
             return loader.from_pretrained(source, local_files_only=True, **kwargs)
-        except Exception:
+        except OSError:
             self._set_progress_bars(True)
             return loader.from_pretrained(source, **kwargs)
         finally:
@@ -172,7 +173,7 @@ class TranscriptionEngine:
         dtype = resolve_dtype(self.requested_dtype, device)
         source = self._get_model_source(model_key)
         processor = self._from_pretrained(AutoProcessor, source)
-        model = self._from_pretrained(AutoModelForSpeechSeq2Seq, source, dtype=dtype)
+        model = self._from_pretrained(AutoModelForSpeechSeq2Seq, source, dtype=dtype, use_safetensors=True)
         model.to(device)
         model.eval()
         loaded = _LoadedModel(processor, model, device, dtype, self._max_new_tokens_for(model))
@@ -192,15 +193,17 @@ class TranscriptionEngine:
 
     def _build_with_fallback(self, model_key: str) -> _LoadedModel:
         device = resolve_device(self.requested_device)
+        if device == "cpu":
+            return self._build(model_key, "cpu")
+        failure = None
         try:
             return self._build(model_key, device)
         except Exception as e:
-            if device == "cpu":
-                raise
-            self.logger.error(f"Loading on {device} failed, retrying on CPU: {e}")
-            print(f"   ✗ Loading on GPU failed ({e}), falling back to CPU")
-            self._release_memory()
-            return self._build(model_key, "cpu")
+            failure = str(e)
+        self.logger.error(f"Loading on {device} failed, retrying on CPU: {failure}")
+        print(f"   ✗ Loading on GPU failed ({failure}), falling back to CPU")
+        self._release_memory()
+        return self._build(model_key, "cpu")
 
     def _load_model(self):
         try:
@@ -221,11 +224,8 @@ class TranscriptionEngine:
             raise
 
     def _warm_up(self, loaded: _LoadedModel):
-        try:
-            silence = np.zeros(int(SAMPLE_RATE * WARMUP_SECONDS), dtype=np.float32)
-            self._run_model(loaded, silence, language="en", max_new_tokens=4)
-        except Exception as e:
-            self.logger.warning(f"Warm-up failed: {e}")
+        silence = np.zeros(int(SAMPLE_RATE * WARMUP_SECONDS), dtype=np.float32)
+        self._run_model(loaded, silence, language="en", max_new_tokens=4)
 
     def _release_memory(self):
         gc.collect()
