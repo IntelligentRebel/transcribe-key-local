@@ -2,6 +2,22 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.0.0] - 2026-12-09 (Transcribe Key fork)
+
+### Changed
+- Transcription engine: Cohere Transcribe 2.0 and 2.0 Nano through Hugging Face Transformers, replacing faster-whisper
+- New `transcription` settings section: `model`, `device` (auto/cuda/cpu/mps), `dtype`, `language` (14 languages or auto), `transcript_mode` (clean/verbatim), `beam_size`
+- GPU support through PyTorch; GPU load failures fall back to CPU automatically
+- Settings live in `%APPDATA%\transcribekey` (macOS `~/.transcribekey`); Whisper Key settings and voice commands are imported on first launch
+- Cached models load without network access
+
+### Added
+- `install-windows.bat`: one-click install (Python environment, PyTorch CUDA or CPU, model download, shortcuts)
+
+### Removed
+- Whisper models, `initial_prompt` and `hotwords` (not supported by Cohere Transcribe)
+- CTranslate2 GPU onboarding and PyPI update checks
+
 ## [0.8.4] - 2026-11-04
 
 ### Added

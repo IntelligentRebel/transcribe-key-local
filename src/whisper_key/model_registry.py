@@ -1,22 +1,19 @@
+import glob
 import logging
 import os
 from typing import Optional
 
-from faster_whisper.utils import _MODELS
-
 
 class ModelRegistry:
-    DEFAULT_CACHE_PREFIX = "models--Systran--faster-whisper-"
-
-    def __init__(self, whisper_models_config: dict = None, streaming_models_config: dict = None):
-        self.whisper_models = {}
+    def __init__(self, transcription_models_config: dict = None, streaming_models_config: dict = None):
+        self.transcription_models = {}
         self.streaming_models = {}
         self.logger = logging.getLogger(__name__)
 
-        if whisper_models_config:
-            for key, config in whisper_models_config.items():
+        if transcription_models_config:
+            for key, config in transcription_models_config.items():
                 if isinstance(config, dict):
-                    self.whisper_models[key] = ModelDefinition(key, config, model_type="whisper")
+                    self.transcription_models[key] = ModelDefinition(key, config, model_type="transcription")
 
         if streaming_models_config:
             for key, config in streaming_models_config.items():
@@ -24,7 +21,7 @@ class ModelRegistry:
                     self.streaming_models[key] = ModelDefinition(key, config, model_type="streaming")
 
     def get_model(self, key: str):
-        return self.whisper_models.get(key)
+        return self.transcription_models.get(key)
 
     def get_source(self, key: str) -> str:
         model = self.get_model(key)
@@ -33,16 +30,22 @@ class ModelRegistry:
     def get_cache_folder(self, key: str) -> str:
         model = self.get_model(key)
         if not model:
-            return f"{self.DEFAULT_CACHE_PREFIX}{key}"
+            return "models--" + key.replace("/", "--") if "/" in key else None
         return model.cache_folder
 
     def get_models_by_group(self, group: str) -> list:
-        return [m for m in self.whisper_models.values() if m.group == group and m.enabled]
+        return [m for m in self.transcription_models.values() if m.group == group and m.enabled]
 
     def get_groups_ordered(self) -> list:
         return ["official", "custom"]
 
     def get_hf_cache_path(self) -> str:
+        hub_cache = os.environ.get('HF_HUB_CACHE')
+        if hub_cache:
+            return hub_cache
+        hf_home = os.environ.get('HF_HOME')
+        if hf_home:
+            return os.path.join(hf_home, 'hub')
         userprofile = os.environ.get('USERPROFILE')
         if userprofile:
             return os.path.join(userprofile, '.cache', 'huggingface', 'hub')
@@ -51,11 +54,14 @@ class ModelRegistry:
     def is_model_cached(self, key: str) -> bool:
         model = self.get_model(key)
         if model and model.is_local_path:
-            return os.path.exists(os.path.join(model.source, 'model.bin'))
+            return os.path.exists(os.path.join(model.source, 'config.json'))
         cache_folder = self.get_cache_folder(key)
         if not cache_folder:
             return False
-        return os.path.exists(os.path.join(self.get_hf_cache_path(), cache_folder))
+        snapshots_dir = os.path.join(self.get_hf_cache_path(), cache_folder, 'snapshots')
+        return os.path.isdir(snapshots_dir) and any(
+            glob.glob(os.path.join(snapshots_dir, '*', '*.safetensors'))
+        )
 
     def _is_streaming_model_cached(self, key: str) -> bool:
         model = self.streaming_models.get(key)
@@ -121,7 +127,7 @@ class ModelRegistry:
 
 
 class ModelDefinition:
-    def __init__(self, key: str, config: dict, model_type: str = "whisper"):
+    def __init__(self, key: str, config: dict, model_type: str = "transcription"):
         self.key = key
         self.model_type = model_type
         self.source = config.get("source", key)
@@ -146,8 +152,4 @@ class ModelDefinition:
         if "/" in self.source:
             return "models--" + self.source.replace("/", "--")
 
-        if self.source in _MODELS:
-            repo = _MODELS[self.source]
-            return "models--" + repo.replace("/", "--")
-
-        return f"{ModelRegistry.DEFAULT_CACHE_PREFIX}{self.source}"
+        return None

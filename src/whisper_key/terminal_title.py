@@ -2,7 +2,7 @@ import logging
 import sys
 import threading
 
-_APP_TITLE = "Whisper Key"
+_APP_TITLE = "Transcribe Key"
 _STATIC_SECONDS = 60.0
 _DEFAULTS = {
     "idle":       "",

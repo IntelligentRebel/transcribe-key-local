@@ -5,7 +5,7 @@ from typing import Optional
 
 from .audio_recorder import AudioRecorder
 from .audio_devices import AudioDeviceManager
-from .whisper_engine import WhisperEngine
+from .transcription_engine import TranscriptionEngine
 from .clipboard_manager import ClipboardManager
 from .system_tray import SystemTray
 from .config_manager import ConfigManager
@@ -19,7 +19,7 @@ from .terminal_title import TerminalTitle
 class StateManager:
     def __init__(self,
                  audio_recorder: AudioRecorder,
-                 whisper_engine: WhisperEngine,
+                 transcription_engine: TranscriptionEngine,
                  clipboard_manager: ClipboardManager,
                  config_manager: ConfigManager,
                  vad_manager: VadManager,
@@ -32,7 +32,7 @@ class StateManager:
 
         self.audio_recorder = audio_recorder
         self.audio_devices = audio_devices
-        self.whisper_engine = whisper_engine
+        self.transcription_engine = transcription_engine
         self.clipboard_manager = clipboard_manager
         self.system_tray = OptionalComponent(system_tray)
         self.config_manager = config_manager
@@ -238,7 +238,7 @@ class StateManager:
 
             self._update_ui_state("processing")
 
-            transcribed_text = self.whisper_engine.transcribe_audio(audio_data)
+            transcribed_text = self.transcription_engine.transcribe_audio(audio_data)
 
             if not transcribed_text:
                 return
@@ -320,7 +320,7 @@ class StateManager:
             print(f"❌ Test failed: {e}")
     
     def shutdown(self):        
-        print("Whisper Key is shutting down... goodbye!")
+        print("Transcribe Key is shutting down... goodbye!")
 
         with self._audio_lock:
             self._shutting_down = True
@@ -365,7 +365,7 @@ class StateManager:
     def request_model_change(self, new_model_key: str) -> bool:
         current_state = self.get_current_state()
         
-        if new_model_key == self.whisper_engine.model_key:
+        if new_model_key == self.transcription_engine.model_key:
             return True
         
         if current_state == "model_loading":
@@ -410,7 +410,7 @@ class StateManager:
             self.set_model_loading(True)
             print(f"🔄 Switching to [{new_model_key}] model...")
             
-            self.whisper_engine.change_model(new_model_key, progress_callback)
+            self.transcription_engine.change_model(new_model_key, progress_callback)
             
         except Exception as e:
             self.logger.error(f"Failed to initiate model change: {e}")

@@ -1,5 +1,6 @@
 import os
 import copy
+import shutil
 import logging
 from typing import Dict, Any, Optional
 from io import StringIO
@@ -9,21 +10,23 @@ from ruamel.yaml import YAML
 from .utils import resolve_asset_path, beautify_hotkey, get_user_app_data_path, get_version
 from .platform import IS_MACOS
 
-REPO_URL = "https://github.com/PinW/whisper-key-local"
+REPO_URL = "https://github.com/IntelligentRebel/transcribe-key-local"
 
 
 def _build_settings_header():
     version = get_version()
     ref = "master" if version.endswith("-dev") else f"v{version}"
     return (
-        f"# Whisper Key {version} - User Settings\n"
+        f"# Transcribe Key {version} - User Settings\n"
         "#\n"
         f"# Available settings: {REPO_URL}/tree/{ref}?tab=readme-ov-file#%EF%B8%8F-configuration\n"
         f"# Defaults reference: {REPO_URL}/blob/{ref}/src/whisper_key/config.defaults.yaml\n"
         "\n"
     )
 
-EXTENSIBLE_PATHS = {'whisper.models', 'streaming.models', 'post_processing.corrections'}
+_COHERE_LANGUAGES = {'ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh'}
+
+EXTENSIBLE_PATHS = {'transcription.models', 'streaming.models', 'post_processing.corrections'}
 
 def deep_merge_config(default_config: Dict[str, Any],
                       user_config: Dict[str, Any]) -> Dict[str, Any]:
@@ -113,10 +116,43 @@ class ConfigManager:
             os.makedirs(user_settings_dir, exist_ok=True)
 
         if not os.path.exists(self.user_settings_path):
+            if self._import_whisper_key_settings():
+                return
             with open(self.user_settings_path, 'w', encoding='utf-8') as f:
                 f.write(_build_settings_header())
             self.logger.info(f"Created user settings at {self.user_settings_path}")
-    
+
+    def _import_whisper_key_settings(self) -> bool:
+        from .platform import paths
+        legacy_dir = paths.get_whisper_key_app_data_path()
+        legacy_path = legacy_dir / 'user_settings.yaml'
+        if not legacy_path.exists():
+            return False
+        try:
+            yaml = YAML()
+            with open(legacy_path, 'r', encoding='utf-8') as f:
+                legacy_config = _to_plain(yaml.load(f) or {})
+            whisper_config = legacy_config.pop('whisper', None) or {}
+            for section in ('update', 'onboarding'):
+                legacy_config.pop(section, None)
+            language = str(whisper_config.get('language') or '').lower()
+            if language in _COHERE_LANGUAGES:
+                legacy_config['transcription'] = {'language': language}
+            with open(self.user_settings_path, 'w', encoding='utf-8') as f:
+                f.write(_build_settings_header())
+                if legacy_config:
+                    yaml.dump(legacy_config, f)
+            legacy_commands = legacy_dir / 'commands.yaml'
+            commands_path = os.path.join(os.path.dirname(self.user_settings_path), 'commands.yaml')
+            if legacy_commands.exists() and not os.path.exists(commands_path):
+                shutil.copy2(legacy_commands, commands_path)
+            print(f"   ✓ Imported your Whisper Key settings from {legacy_dir}")
+            self.logger.info(f"Imported Whisper Key settings from {legacy_dir}")
+            return True
+        except Exception as e:
+            self.logger.warning(f"Could not import Whisper Key settings: {e}")
+            return False
+
     def _remove_unused_keys_from_user_config(self, user_config: Dict[str, Any], default_config: Dict[str, Any]):
 
         sections_to_remove = []
@@ -278,8 +314,8 @@ class ConfigManager:
         keys = f"{stop_key}/{beautify_hotkey(auto_send_key)}" if auto_send_key else stop_key
         print(f"   [{keys}] to stop and execute command")
     
-    def get_whisper_config(self) -> Dict[str, Any]:
-        return self.config['whisper'].copy()
+    def get_transcription_config(self) -> Dict[str, Any]:
+        return self.config['transcription'].copy()
     
     def get_hotkey_config(self) -> Dict[str, Any]:
         return self.config['hotkey'].copy()
@@ -317,8 +353,6 @@ class ConfigManager:
     def get_console_config(self) -> Dict[str, Any]:
         return self.config.get('console', {}).copy()
 
-    def get_update_config(self) -> Dict[str, Any]:
-        return self.config.get('update', {}).copy()
 
     def get_streaming_config(self) -> Dict[str, Any]:
         return self.config.get('streaming', {}).copy()

@@ -6,7 +6,7 @@ from .platform import instance_lock
 
 logger = logging.getLogger(__name__)
 
-def guard_against_multiple_instances(app_name: str = "WhisperKeyLocal"):
+def guard_against_multiple_instances(app_name: str = "TranscribeKeyLocal"):
     try:
         mutex_handle = instance_lock.acquire_lock(app_name)
 
@@ -22,7 +22,7 @@ def guard_against_multiple_instances(app_name: str = "WhisperKeyLocal"):
         raise
 
 def _exit_to_prevent_duplicate():
-    print("\nWhisper Key is already running!")
+    print("\nTranscribe Key is already running!")
     print("\nThis app will close in 3 seconds...")
 
     for i in range(3, 0, -1):

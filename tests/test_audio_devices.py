@@ -56,7 +56,7 @@ class AudioDevicesTests(unittest.TestCase):
         )
         self.recorder = AudioRecorder(on_vad_event=Mock(), vad_manager=Mock(is_available=lambda: False), device=1)
         self.manager = StateManager(
-            audio_recorder=self.recorder, whisper_engine=Mock(), clipboard_manager=Mock(),
+            audio_recorder=self.recorder, transcription_engine=Mock(), clipboard_manager=Mock(),
             config_manager=self.config, vad_manager=Mock(), text_postprocessor=Mock(), system_tray=Mock(),
             audio_devices=self.audio_devices,
         )

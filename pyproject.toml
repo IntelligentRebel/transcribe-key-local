@@ -3,19 +3,23 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "whisper-key-local"
-version = "0.8.4"
-description = "Global hotkeys to record speech and transcribe directly to your cursor"
+name = "transcribe-key-local"
+version = "1.0.0"
+description = "Global hotkeys to record speech and transcribe it at your cursor with Cohere Transcribe 2.0, fully local"
 readme = "README.md"
 license = "MIT"
 authors = [
-    {name = "Pin Wang", email = "pinwang@gmail.com"}
+    {name = "Pin Wang", email = "pinwang@gmail.com"},
+    {name = "Olivier Roland"}
 ]
 requires-python = ">=3.11"
 dependencies = [
     # Cross-platform
-    "faster-whisper>=1.2.1",
-    "ctranslate2==4.7.1",
+    "torch>=2.6",
+    "transformers>=5.27.0",
+    "jinja2>=3.1",
+    "sentencepiece>=0.2",
+    "protobuf>=4.25",
     "numpy>=1.24.0",
     "soxr>=0.3.0",
     "sherpa-onnx>=1.11.3",
@@ -38,8 +42,8 @@ dependencies = [
 ]
 
 [project.scripts]
-whisper-key = "whisper_key.main:main"
-wk = "whisper_key.main:main"
+transcribe-key = "whisper_key.main:main"
+tkey = "whisper_key.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 
-from .utils import setup_portaudio_path, setup_nvidia_dll_path
+from .utils import setup_portaudio_path
 setup_portaudio_path()
-setup_nvidia_dll_path()
 
 import argparse
 import logging
@@ -16,7 +15,7 @@ from .config_manager import ConfigManager
 from .audio_recorder import AudioRecorder
 from .audio_devices import AudioDeviceManager
 from .hotkey_listener import HotkeyListener
-from .whisper_engine import WhisperEngine
+from .transcription_engine import TranscriptionEngine
 from .voice_activity_detection import VadManager
 from .clipboard_manager import ClipboardManager
 from .state_manager import StateManager
@@ -28,9 +27,6 @@ from .instance_manager import guard_against_multiple_instances
 from .model_registry import ModelRegistry
 from .streaming_manager import StreamingManager
 from .voice_commands import VoiceCommandManager
-from .hardware_detection import detect_and_print as detect_hardware
-from .onboarding import check_gpu
-from .update_checker import check_for_updates
 from .utils import get_user_app_data_path, get_version
 
 def setup_logging(config_manager: ConfigManager):
@@ -101,23 +97,17 @@ def setup_streaming(streaming_config, model_registry):
         model_registry=model_registry
     )
 
-def setup_whisper_engine(whisper_config, vad_manager, model_registry, config_manager=None):
-    try:
-        return WhisperEngine(
-            model_key=whisper_config['model'],
-            device=whisper_config['device'],
-            compute_type=whisper_config['compute_type'],
-            language=whisper_config['language'],
-            beam_size=whisper_config['beam_size'],
-            initial_prompt=whisper_config.get('initial_prompt', ''),
-            hotwords=whisper_config.get('hotwords', []),
-            vad_manager=vad_manager,
-            model_registry=model_registry
-        )
-    except RuntimeError as e:
-        if whisper_config['device'] != 'cuda' or not config_manager:
-            raise
-        return _handle_gpu_failure(e, whisper_config, vad_manager, model_registry, config_manager)
+def setup_transcription_engine(transcription_config, vad_manager, model_registry):
+    return TranscriptionEngine(
+        model_key=transcription_config['model'],
+        device=transcription_config['device'],
+        dtype=transcription_config['dtype'],
+        language=transcription_config['language'],
+        transcript_mode=transcription_config['transcript_mode'],
+        beam_size=transcription_config['beam_size'],
+        vad_manager=vad_manager,
+        model_registry=model_registry
+    )
 
 def setup_terminal_title(terminal_title_config):
     return TerminalTitle(frames_config=terminal_title_config)
@@ -178,23 +168,6 @@ def check_auto_paste_permission_for_startup(auto_paste_enabled, config_manager, 
     clipboard_manager.update_auto_paste(False)
     return True
 
-def run_gpu_onboarding(config_manager, whisper_config):
-    gpu_status = config_manager.config.get('onboarding', {}).get('gpu', 'pending')
-    if gpu_status != 'pending':
-        return whisper_config
-    gpu_class, gpu_name, ct2_works = detect_hardware(whisper_config['device'])
-    check_gpu(gpu_class, gpu_name, ct2_works, whisper_config['device'], config_manager)
-    return config_manager.get_whisper_config()
-
-
-def _handle_gpu_failure(error, whisper_config, vad_manager, model_registry, config_manager):
-    from .onboarding import handle_gpu_failure
-    handle_gpu_failure(error, config_manager)
-    whisper_config['device'] = 'cpu'
-    whisper_config['compute_type'] = 'int8'
-    return setup_whisper_engine(whisper_config, vad_manager, model_registry)
-
-
 def setup_signal_handlers(shutdown_event):
     def signal_handler(signum, frame):
         shutdown_event.set()
@@ -233,11 +206,11 @@ def main():
     parser.add_argument('--test', action='store_true', help='Run as separate test instance')
     args = parser.parse_args()
 
-    instance_name = "WhisperKeyLocal_test" if args.test else "WhisperKeyLocal"
+    instance_name = "TranscribeKeyLocal_test" if args.test else "TranscribeKeyLocal"
     mutex_handle = guard_against_multiple_instances(instance_name)
 
     mode_label = " [TEST]" if args.test else ""
-    print(f"Starting Whisper Key [{get_version()}]{mode_label}...")
+    print(f"Starting Transcribe Key [{get_version()}]{mode_label}...")
     
     shutdown_event = threading.Event()
     setup_signal_handlers(shutdown_event)
@@ -253,9 +226,7 @@ def main():
         logger = logging.getLogger(__name__)
         setup_exception_handler()
 
-        check_for_updates(config_manager, test_mode=args.test)
-
-        whisper_config = config_manager.get_whisper_config()
+        transcription_config = config_manager.get_transcription_config()
         audio_config = config_manager.get_audio_config()
         hotkey_config = config_manager.get_hotkey_config()
         clipboard_config = config_manager.get_clipboard_config()
@@ -269,15 +240,13 @@ def main():
         log_config = config_manager.get_logging_config()
         log_transcriptions = log_config.get('log_transcriptions', False)
 
-        whisper_config = run_gpu_onboarding(config_manager, whisper_config)
-
         model_registry = ModelRegistry(
-            whisper_models_config=whisper_config.get('models', {}),
+            transcription_models_config=transcription_config.get('models', {}),
             streaming_models_config=streaming_config.get('models', {})
         )
         vad_manager = setup_vad(vad_config)
         streaming_manager = setup_streaming(streaming_config, model_registry)
-        whisper_engine = setup_whisper_engine(whisper_config, vad_manager, model_registry, config_manager)
+        transcription_engine = setup_transcription_engine(transcription_config, vad_manager, model_registry)
         streaming_manager.initialize()
         clipboard_manager = setup_clipboard_manager(clipboard_config)
         audio_feedback = setup_audio_feedback(audio_feedback_config)
@@ -294,7 +263,7 @@ def main():
 
         state_manager = StateManager(
             audio_recorder=None,
-            whisper_engine=whisper_engine,
+            transcription_engine=transcription_engine,
             clipboard_manager=clipboard_manager,
             system_tray=None,
             config_manager=config_manager,
@@ -320,7 +289,7 @@ def main():
         ):
             return
 
-        print("🚀 Whisper Key ready!")
+        print("🚀 Transcribe Key ready!")
         audio_feedback.play_ready_sound()
         config_manager.print_startup_hotkey_instructions()
         print("   [CTRL+C] to quit", flush=True)

@@ -1,50 +1,51 @@
-# Whisper Key - Local Speech-to-Text
+# Transcribe Key - Local Speech-to-Text with Cohere Transcribe 2.0
 
-Global hotkeys to record speech and transcribe directly to your cursor. 
+Global hotkeys to record speech and transcribe directly to your cursor, fully offline.
 
-> Questions or ideas? [Discord](https://discord.gg/uZnXV8snhz)
+This is a fork of [Whisper Key](https://github.com/PinW/whisper-key-local) by Pin Wang that swaps the Whisper engine (faster-whisper) for [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), released on December 7, 2026 under Apache 2.0. Everything else (hotkeys, auto-paste, voice commands, VAD, tray menu) comes from Whisper Key.
+
+## Why Cohere Transcribe 2.0
+
+- **Accuracy**: Cohere reports a 4.39% average English word error rate on the Hugging Face Open ASR Leaderboard, the best open-weight score at release, well below Whisper Large V3. See the [model card](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) for per-language results.
+- **Clean mode**: `transcript_mode: clean` (default here) drops fillers ("uh", "euh") and stutters, which is what you want for dictation. Switch to `verbatim` to keep them.
+- **Two sizes**: Transcribe 2.0 (2B parameters, 4.3 GB in bfloat16) and Transcribe 2.0 Nano (450M, 0.9 GB) for CPU-only machines. Switch from the tray menu.
+- **14 languages**: ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh, with automatic detection, including mixed-language speech.
+
+Trade-offs versus Whisper: 14 languages instead of 99, and no `initial_prompt` or `hotwords` (the model has no prompting). Use `post_processing.corrections` for names it keeps mishearing.
 
 ## ✨ Features
 
 - **Global Hotkey**: Start recording speech from any app
 - **Auto-Paste**: Transcribe directly to cursor
 - **Auto-Send**: Optionally auto-send with ENTER keypress
-- **Local/Offline**: Voice data never leaves your computer
-- **CPU Ready**: Small, efficient models available
-- **GPU Ready**: Support for both NVIDIA & AMD cards
+- **Local/Offline**: Voice data never leaves your computer (the model is downloaded once from Hugging Face)
+- **GPU or CPU**: NVIDIA CUDA through PyTorch, Apple Silicon through Metal, CPU fallback
 - **Cross-platform**: Works on Windows and macOS
 - **Voice Commands**: Trigger shortcuts, text snippets, and shell commands by voice — [docs](docs/voice-commands.md)
 - **Configurable**: Customize hotkeys, models, and [much more](#️-configuration)
 
 ## 🚀 Quick Start
 
-### From PyPI (Recommended)
+### Windows
 
-Requires Python 3.11-3.13
+1. Install [Python](https://www.python.org/downloads/) 3.12 or 3.13 if you don't have it (the `py` launcher must work).
+2. Download [`install-windows.bat`](https://github.com/IntelligentRebel/transcribe-key-local/raw/master/install-windows.bat) and double-click it.
 
-```bash
-# With pipx (isolated environment)
-pipx install whisper-key-local
+The installer creates its own environment in `%LOCALAPPDATA%\TranscribeKey`, installs PyTorch with CUDA when it finds an NVIDIA GPU (CPU build otherwise), downloads the model, and adds a "Transcribe Key" shortcut to the desktop and Start menu. Run it again to update. To uninstall, delete that folder and the shortcuts.
 
-# Or with pip
-pip install whisper-key-local
-```
+If you used Whisper Key before, your hotkeys, audio, clipboard and post-processing settings, your language and your voice commands are imported on first launch. Quit Whisper Key before starting Transcribe Key: both use the same default hotkeys.
 
-Then run: `whisper-key` (or `wk` for short)
-
-### Windows App
-
-1. Download `whisper-key.exe` from the [latest release](https://github.com/PinW/whisper-key-local/releases/latest)
-2. Run `whisper-key.exe`
-
-### From Source
+### macOS / from source
 
 ```bash
-git clone https://github.com/PinW/whisper-key-local.git
-cd whisper-key-local
+git clone https://github.com/IntelligentRebel/transcribe-key-local.git
+cd transcribe-key-local
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
-python whisper-key.py
+transcribe-key
 ```
+
+On Windows from source, install PyTorch with CUDA first (`pip install torch --index-url https://download.pytorch.org/whl/cu132`), otherwise pip installs the CPU build.
 
 ## 🎤 Basic Usage
 
@@ -64,8 +65,8 @@ Open the system tray / menu bar icon to:
 ## 🗣️ Voice Commands
 
 Speak trigger phrases to run shell commands and more. Define in:
-- **Windows:** `%APPDATA%\whisperkey\commands.yaml`
-- **macOS:** `~/.whisperkey/commands.yaml`
+- **Windows:** `%APPDATA%\transcribekey\commands.yaml`
+- **macOS:** `~/.transcribekey/commands.yaml`
 
 ```yaml
 commands:
@@ -84,29 +85,30 @@ See the **[Voice Commands Guide](docs/voice-commands.md)** for full details.
 
 ## ⚡ GPU Acceleration
 
-Whisper Key detects your GPU on first launch and offers one-press install of the required runtime libraries. Supports **NVIDIA** (CUDA) and **AMD** (ROCm).
+With `transcription.device: auto` (default), the model runs on the NVIDIA GPU when PyTorch can see it, on Apple Silicon through Metal, and on CPU otherwise. If loading on the GPU fails (driver problem, out of memory), Transcribe Key falls back to CPU for the session and says so in the console.
 
-For manual setup or troubleshooting, see the **[GPU Setup Guide](docs/gpu-setup.md)**.
+Transcribe 2.0 needs about 4.5 GB of VRAM in bfloat16, Nano about 1 GB. On CPU, prefer Nano.
+
+If an NVIDIA GPU is present but the console says "Running on CPU", update the NVIDIA driver and run `install-windows.bat` again.
 
 ## ⚙️ Configuration
 
 Local settings at:
-- **Windows:** `%APPDATA%\whisperkey\user_settings.yaml`
-- **macOS:** `~/.whisperkey/user_settings.yaml`
+- **Windows:** `%APPDATA%\transcribekey\user_settings.yaml`
+- **macOS:** `~/.transcribekey/user_settings.yaml`
 
 Delete this file and restart app to reset to defaults.
 
 | Option | Default | Notes |
 |--------|---------|-------|
-| **Whisper** |||
-| `whisper.model` | `tiny` | Any model defined in `whisper.models` |
-| `whisper.device` | `cpu` | cpu or cuda (NVIDIA/AMD GPU) — [setup guide](docs/gpu-setup.md) |
-| `whisper.compute_type` | `int8` | int8/float16/float32 |
-| `whisper.language` | `auto` | auto or language code (en, es, fr, etc.) |
-| `whisper.beam_size` | `5` | Higher = more accurate but slower (1-10) |
-| `whisper.initial_prompt` | `""` | Guide transcription style, language variant, or script |
-| `whisper.hotwords` | `[]` | Words the model should favor (names, technical terms) |
-| `whisper.models` | (see config) | Add custom HuggingFace or local models |
+| **Transcription** |||
+| `transcription.model` | `transcribe-2` | `transcribe-2` or `transcribe-2-nano`, or any model added in `transcription.models` |
+| `transcription.device` | `auto` | auto, cuda, cpu or mps |
+| `transcription.dtype` | `auto` | auto (bfloat16 on NVIDIA, float16 on Apple, float32 on CPU), bfloat16, float16, float32 |
+| `transcription.language` | `auto` | auto or ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh. Auto-detection is weaker on clips under ~4 s |
+| `transcription.transcript_mode` | `clean` | clean (drops fillers and stutters) or verbatim |
+| `transcription.beam_size` | `1` | 1 = greedy (model default, fastest); higher = beam search |
+| `transcription.models` | (see config) | Add other Cohere ASR v2 checkpoints (Hugging Face id or local folder) |
 | **Post-Processing** |||
 | `post_processing.strip_trailing_period` | `false` | Strip trailing period from output |
 | `post_processing.corrections` | `{}` | Fix recurring misheard words, e.g. `CAPEX: [cap x]` |
@@ -158,32 +160,32 @@ Delete this file and restart app to reset to defaults.
 | `audio_feedback.ready_sound` | `assets/sounds/...` | Custom sound file path |
 | **System Tray** |||
 | `system_tray.enabled` | `true` | Show tray icon |
-| `system_tray.tooltip` | `Whisper Key` | Hover text |
+| `system_tray.tooltip` | `Transcribe Key` | Hover text |
 | **Terminal Title** |||
 | `terminal_title.idle` | `""` | Tab title prefix when idle: static string or `[prefix, seconds]` animation frames |
 | `terminal_title.recording` | 🔴 blink | Tab title prefix while recording |
 | `terminal_title.processing` | `""` | Tab title prefix while transcribing |
 | **Console** |||
 | `console.start_hidden` | `false` | Hide console after startup (whisper-key-hideable.exe only) |
-| **Update** |||
-| `update.mode` | `prompt` | prompt or auto |
 | **Voice Commands** |||
 | `voice_commands.enabled` | `true` | Enable voice command mode |
 
 ## 📁 Model Cache
 
-Default path for transcription models (via HuggingFace):
+Default path for transcription models (via Hugging Face, `HF_HOME` is respected):
 - **Windows:** `%USERPROFILE%\.cache\huggingface\hub\`
 - **macOS:** `~/.cache/huggingface/hub/`
 
-## Contributing
+Once downloaded, models load from the cache without any network access.
 
-Check the [roadmap](docs/roadmap/roadmap.md) for planned features and see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines. Please open an issue before starting work on new features.
+## Credits
+
+Built on [Whisper Key](https://github.com/PinW/whisper-key-local) by Pin Wang (MIT). Speech recognition by [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache 2.0) through Hugging Face Transformers.
 
 ## 📦 Dependencies
 
 **Cross-platform:**
-`faster-whisper` · `numpy` · `sounddevice` · `soxr` · `pyperclip` · `ruamel.yaml` · `pystray` · `Pillow` · `playsound3` · `ten-vad` · `hf-xet`
+`torch` · `transformers` · `numpy` · `sounddevice` · `soxr` · `pyperclip` · `ruamel.yaml` · `pystray` · `Pillow` · `playsound3` · `ten-vad` · `hf-xet`
 
 **Windows:** `global-hotkeys` · `pywin32`
 
