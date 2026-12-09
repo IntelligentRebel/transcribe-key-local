@@ -40,12 +40,13 @@ class HotkeyListener:
                 'name': 'standard'
             })
 
-        hotkey_configs.append({
-            'combination': self.stop_key,
-            'callback': self._stop_key_pressed,
-            'release_callback': self._arm_keys_on_release,
-            'name': 'stop'
-        })
+        if self.stop_key:
+            hotkey_configs.append({
+                'combination': self.stop_key,
+                'callback': self._stop_key_pressed,
+                'release_callback': self._arm_keys_on_release,
+                'name': 'stop'
+            })
 
         if self.auto_send_key:
             hotkey_configs.append({
@@ -74,6 +75,7 @@ class HotkeyListener:
                 hotkey_configs.append({
                     'combination': self.command_hotkey,
                     'callback': self._command_hotkey_pressed,
+                    'release_callback': self._arm_keys_on_release,
                     'name': 'command'
                 })
 
@@ -96,7 +98,19 @@ class HotkeyListener:
         combination = hotkey_config['combination'].lower()
         return len(combination.split('+'))
 
+    def _stop_if_toggling(self) -> bool:
+        if self.recording_mode == "push_to_talk":
+            return False
+        if not self.state_manager.audio_recorder.get_recording_status():
+            return False
+        if self.keys_armed:
+            self.keys_armed = False
+            self.state_manager.stop_recording()
+        return True
+
     def _standard_hotkey_pressed(self):
+        if self._stop_if_toggling():
+            return
         self.logger.info(f"Standard hotkey pressed: {self.recording_hotkey}")
         self.keys_armed = False
         self.state_manager.start_recording()
@@ -134,6 +148,8 @@ class HotkeyListener:
         self.state_manager.cancel_recording_hotkey_pressed()
 
     def _command_hotkey_pressed(self):
+        if self._stop_if_toggling():
+            return
         self.logger.info(f"Command hotkey pressed: {self.command_hotkey}")
         self.keys_armed = False
         self.state_manager.start_command_recording()

@@ -278,8 +278,11 @@ class ConfigManager:
                 return "%APPDATA%" + path[len(appdata):]
         return path
     
-    def _get_stop_key_display(self) -> str:
-        return beautify_hotkey(self.config['hotkey']['stop_key'])
+    def _get_stop_key_display(self, start_hotkey: str = None) -> str:
+        stop_key = self.config['hotkey'].get('stop_key')
+        if stop_key:
+            return beautify_hotkey(stop_key)
+        return beautify_hotkey(start_hotkey or self.config['hotkey']['recording_hotkey']) + " again"
 
     def print_stop_instructions_based_on_config(self):
         recording_mode = self.config['hotkey'].get('recording_mode', 'toggle')
@@ -312,7 +315,7 @@ class ConfigManager:
                 print(f"   [{beautify_hotkey(command_hotkey)}] for voice commands")
 
     def print_command_stop_instructions(self):
-        stop_key = self._get_stop_key_display()
+        stop_key = self._get_stop_key_display(self.config['hotkey'].get('command_hotkey'))
         auto_send_key = self.config['hotkey'].get('auto_send_key', '')
         keys = f"{stop_key}/{beautify_hotkey(auto_send_key)}" if auto_send_key else stop_key
         print(f"   [{keys}] to stop and execute command")

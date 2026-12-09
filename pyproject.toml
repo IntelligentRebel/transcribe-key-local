@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "transcribe-key-local"
-version = "1.0.0"
+version = "1.1.0"
 description = "Global hotkeys to record speech and transcribe it at your cursor with Cohere Transcribe 2.0, fully local"
 readme = "README.md"
 license = "MIT"

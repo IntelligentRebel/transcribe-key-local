@@ -94,12 +94,14 @@ hotkey: # Hotkey Configuration
     #   - "ctrl+shift+f12"
     recording_hotkey: "ctrl+win | macos: fn+ctrl"
 
-    # Key to stop recording (shared between transcription and command modes)
-    stop_key: "ctrl | macos: fn"
+    # In toggle mode, pressing the recording hotkey (or the command hotkey) again always stops the recording
+    # Optional extra key to stop recording, e.g. "ctrl" (shared between transcription and command modes)
+    # Empty by default on Windows: a lone Ctrl or Alt also fires during Ctrl+Tab or Alt+Tab and would cut the recording
+    stop_key: " | macos: fn"
 
-    # Alternative stop key that also sends ENTER after pasting
+    # Stop key that also sends ENTER after pasting
     # Only works when auto-paste is enabled
-    auto_send_key: "alt | macos: option"
+    auto_send_key: "shift+win | macos: option"
 
     # Key combination to cancel recording
     # Format: modifier+modifier+key (use lowercase) or single key
@@ -108,7 +110,7 @@ hotkey: # Hotkey Configuration
     cancel_combination: "esc | macos: shift"
 
     # Recording mode
-    # "toggle" = press hotkey to start, press stop key to stop (default)
+    # "toggle" = press hotkey to start, press it again (or the stop key) to stop (default)
     # "push_to_talk" = hold hotkey to record, release to stop and transcribe
     recording_mode: toggle
 

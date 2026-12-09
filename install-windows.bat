@@ -92,6 +92,9 @@ echo.
 echo Install folder: %APP_DIR%
 echo.
 
+call :close_running_app
+if errorlevel 1 goto :fail
+if exist "%APP_DIR%\tmp\" if exist "%VENV%\Scripts\transcribe-key.exe" rd /s /q "%APP_DIR%\tmp"
 call :offer_old_cleanup
 
 set "PACKAGE=%LOCAL_SOURCE%"
@@ -138,8 +141,8 @@ if not errorlevel 1 (
     set "HAS_NVIDIA=1"
 )
 
-echo [2/5] Installing PyTorch from %TORCH_INDEX% (about 3 GB with CUDA, be patient)...
-"%PY%" -m pip install --upgrade torch --index-url %TORCH_INDEX%
+echo [2/5] Installing PyTorch from %TORCH_INDEX% (about 3 GB with CUDA the first time, skipped on updates)...
+"%PY%" -m pip install torch --index-url %TORCH_INDEX%
 if errorlevel 1 goto :fail
 
 echo [3/5] Installing Transcribe Key...
@@ -181,6 +184,17 @@ echo Done. Start "Transcribe Key" from the desktop or the Start menu.
 echo To update later, run this installer again. To uninstall, delete %APP_DIR% and the two shortcuts.
 echo.
 pause
+exit /b 0
+
+:close_running_app
+tasklist /fi "imagename eq transcribe-key.exe" /nh 2>nul | find /i "transcribe-key.exe" >nul
+if errorlevel 1 exit /b 0
+echo Transcribe Key is running. It must be closed to be updated.
+choice /c YN /m "Close it now"
+if errorlevel 2 exit /b 1
+if not errorlevel 1 exit /b 1
+taskkill /t /f /im transcribe-key.exe >nul 2>&1
+timeout /t 2 /nobreak >nul
 exit /b 0
 
 :offer_old_cleanup

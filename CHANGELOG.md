@@ -2,6 +2,16 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.1.0] - 2026-12-09
+
+### Changed
+- Windows hotkeys: `Ctrl+Win` starts and stops (no more lone `Ctrl` stop, which fired on `Ctrl+Tab`); `Shift+Win` stops, pastes and sends Enter (was `Alt`, which fired on `Alt+Tab`); the command hotkey also stops command mode when pressed again
+- Installer: closes a running Transcribe Key before updating, keeps the installed PyTorch on updates
+- Security hardening after an independent review (clipboard history exclusion, safetensors-only loading, installer path validation)
+
+### Added
+- `uninstall-whisper-key.bat` to remove the original Whisper Key app, its private Python, Whisper models and settings
+
 ## [1.0.0] - 2026-12-09 (Transcribe Key fork)
 
 ### Changed

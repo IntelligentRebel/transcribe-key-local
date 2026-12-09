@@ -33,6 +33,8 @@ Trade-offs versus Whisper: 14 languages instead of 99, and no `initial_prompt` o
 
 The installer asks where to install and suggests the drive with the most free space (about 12 GB needed). Everything goes in that one folder: the Python environment, PyTorch with CUDA when it finds an NVIDIA GPU (CPU build otherwise), the models and the temporary downloads, so nothing large lands on `C:` unless you pick it. It then adds a "Transcribe Key" shortcut to the desktop and Start menu. Run it again to update: it remembers the folder. To uninstall, delete that folder and the shortcuts.
 
+To remove the original Whisper Key Windows app afterwards (its private Python in `%LOCALAPPDATA%\pyapp`, its Whisper models and settings), run [`uninstall-whisper-key.bat`](https://github.com/IntelligentRebel/transcribe-key-local/raw/master/uninstall-whisper-key.bat). It lists everything with sizes and deletes only after you confirm.
+
 If you used Whisper Key before, your hotkeys, audio, clipboard and post-processing settings, your language and your voice commands are imported on first launch. Quit Whisper Key before starting Transcribe Key: both use the same default hotkeys.
 
 ### macOS / from source
@@ -52,10 +54,12 @@ On Windows from source, install PyTorch with CUDA first (`pip install torch --in
 | Hotkey | Windows | macOS |
 |--------|---------|-------|
 | Start recording | `Ctrl+Win` | `Fn+Ctrl` |
-| Stop & transcribe | `Ctrl` | `Fn` |
-| Stop & auto-send | `Alt` | `Option` |
+| Stop & transcribe | `Ctrl+Win` again | `Fn` |
+| Stop & auto-send | `Shift+Win` | `Option` |
 | Cancel recording | `Esc` | `Shift` |
-| Voice command mode | `Alt+Win` | `Fn+Command` |
+| Voice command mode | `Alt+Win` (again to stop) | `Fn+Command` |
+
+On Windows no lone modifier stops the recording, so `Ctrl+Tab` or `Alt+Tab` while you dictate does not cut it. Set `hotkey.stop_key: ctrl` to get the original single-key stop back.
 
 Open the system tray / menu bar icon to:
 - Toggle auto-paste vs clipboard-only
@@ -114,8 +118,8 @@ Delete this file and restart app to reset to defaults.
 | `post_processing.corrections` | `{}` | Fix recurring misheard words, e.g. `CAPEX: [cap x]` |
 | **Hotkeys** |||
 | `hotkey.recording_hotkey` | `ctrl+win` / `fn+ctrl` | Windows / macOS |
-| `hotkey.stop_key` | `ctrl` / `fn` | Stop recording |
-| `hotkey.auto_send_key` | `alt` / `option` | Stop + paste + Enter |
+| `hotkey.stop_key` | empty / `fn` | Optional extra stop key; the recording hotkey pressed again always stops |
+| `hotkey.auto_send_key` | `shift+win` / `option` | Stop + paste + Enter |
 | `hotkey.cancel_combination` | `esc` / `shift` | Cancel recording |
 | `hotkey.recording_mode` | `toggle` | toggle or push_to_talk |
 | `hotkey.command_hotkey` | `alt+win` / `fn+command` | Voice command mode |
