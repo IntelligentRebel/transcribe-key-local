@@ -5,6 +5,6 @@ IS_MACOS = PLATFORM == 'macos'
 IS_WINDOWS = PLATFORM == 'windows'
 
 if IS_MACOS:
-    from .macos import instance_lock, keyboard, hotkeys, paths, app, permissions, icons, console, audio_devices
+    from .macos import instance_lock, keyboard, hotkeys, paths, app, permissions, icons, console, audio_devices, clipboard
 else:
-    from .windows import instance_lock, keyboard, hotkeys, paths, app, permissions, icons, console, audio_devices
+    from .windows import instance_lock, keyboard, hotkeys, paths, app, permissions, icons, console, audio_devices, clipboard

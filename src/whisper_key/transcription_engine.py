@@ -15,6 +15,7 @@ WARMUP_SECONDS = 1.0
 SAMPLE_RATE = 16000
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 
 
 def _import_torch():

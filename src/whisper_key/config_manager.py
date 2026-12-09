@@ -135,6 +135,9 @@ class ConfigManager:
             whisper_config = legacy_config.pop('whisper', None) or {}
             for section in ('update', 'onboarding'):
                 legacy_config.pop(section, None)
+            logging_section = legacy_config.get('logging')
+            if isinstance(logging_section, dict):
+                logging_section.pop('log_transcriptions', None)
             language = str(whisper_config.get('language') or '').lower()
             if language in _COHERE_LANGUAGES:
                 legacy_config['transcription'] = {'language': language}

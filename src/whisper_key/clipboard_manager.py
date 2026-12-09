@@ -4,7 +4,7 @@ from typing import Optional
 
 import pyperclip
 
-from .platform import keyboard
+from .platform import keyboard, clipboard
 from .utils import parse_hotkey
 
 class ClipboardManager:
@@ -55,7 +55,7 @@ class ClipboardManager:
 
         try:
             self.logger.info(f"Copying text to clipboard ({len(text)} chars)")
-            pyperclip.copy(text)
+            clipboard.copy_private(text)
             return True
 
         except Exception as e:
@@ -100,7 +100,7 @@ class ClipboardManager:
         try:
             keyboard.type_text(text)
             if self.type_also_copy_to_clipboard:
-                pyperclip.copy(text)
+                clipboard.copy_private(text)
             print(f"   ✓ Auto-pasted via text injection")
             return True
         except Exception as e:
@@ -123,7 +123,7 @@ class ClipboardManager:
 
             if original_content is not None:
                 time.sleep(self.paste_clipboard_restore_delay)
-                pyperclip.copy(original_content)
+                clipboard.copy_private(original_content)
 
             return True
 
