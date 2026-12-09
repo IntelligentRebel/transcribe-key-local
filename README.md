@@ -29,7 +29,7 @@ Trade-offs versus Whisper: 14 languages instead of 99, and no `initial_prompt` o
 ### Windows
 
 1. Install [Python](https://www.python.org/downloads/) 3.12 or 3.13 if you don't have it (the `py` launcher must work).
-2. Download [`install-windows.bat`](https://github.com/IntelligentRebel/transcribe-key-local/raw/master/install-windows.bat) and double-click it.
+2. Download [`transcribe-key.bat`](https://github.com/IntelligentRebel/transcribe-key-local/raw/master/transcribe-key.bat) and double-click it. Run it again any time to update.
 
 The installer asks where to install and suggests the drive with the most free space (about 12 GB needed). Everything goes in that one folder: the Python environment, PyTorch with CUDA when it finds an NVIDIA GPU (CPU build otherwise), the models and the temporary downloads, so nothing large lands on `C:` unless you pick it. It then adds a "Transcribe Key" shortcut to the desktop and Start menu. Run it again to update: it remembers the folder. To uninstall, delete that folder and the shortcuts.
 
@@ -93,7 +93,7 @@ With `transcription.device: auto` (default), the model runs on the NVIDIA GPU wh
 
 Transcribe 2.0 needs about 4.5 GB of VRAM in bfloat16, Nano about 1 GB. On CPU, prefer Nano.
 
-If an NVIDIA GPU is present but the console says "Running on CPU", update the NVIDIA driver and run `install-windows.bat` again.
+If an NVIDIA GPU is present but the console says "Running on CPU", update the NVIDIA driver and run `transcribe-key.bat` again.
 
 ## ⚙️ Configuration
 
@@ -176,7 +176,7 @@ Delete this file and restart app to reset to defaults.
 
 ## 📁 Model Cache
 
-With `install-windows.bat`, models live in the `models` folder of the install folder. Otherwise, the default Hugging Face cache (`HF_HOME` is respected):
+With `transcribe-key.bat`, models live in the `models` folder of the install folder. Otherwise, the default Hugging Face cache (`HF_HOME` is respected):
 - **Windows:** `%USERPROFILE%\.cache\huggingface\hub\`
 - **macOS:** `~/.cache/huggingface/hub/`
 
