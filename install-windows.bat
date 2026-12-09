@@ -195,7 +195,10 @@ if errorlevel 2 exit /b 1
 if not errorlevel 1 exit /b 1
 taskkill /t /f /im transcribe-key.exe >nul 2>&1
 timeout /t 2 /nobreak >nul
-exit /b 0
+tasklist /fi "imagename eq transcribe-key.exe" /nh 2>nul | find /i "transcribe-key.exe" >nul
+if errorlevel 1 exit /b 0
+echo Could not close Transcribe Key. Quit it from its tray icon, then run this installer again.
+exit /b 1
 
 :offer_old_cleanup
 set "OLD_DIR_TARGET="

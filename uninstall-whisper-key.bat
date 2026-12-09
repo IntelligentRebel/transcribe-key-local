@@ -1,84 +1,111 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 title Remove Whisper Key
-
-echo.
-echo === Remove Whisper Key (the original app) ===
-echo Transcribe Key and your system Python are not touched.
-echo.
-
-if not defined LOCALAPPDATA goto :no_profile
-if not defined APPDATA goto :no_profile
-if not defined USERPROFILE goto :no_profile
-
-set "PYAPP_ROOT=%LOCALAPPDATA%\pyapp"
-set "PYAPP_APP=%LOCALAPPDATA%\pyapp\data\whisper-key-local"
-set "SETTINGS=%APPDATA%\whisperkey"
-set "HUB=%USERPROFILE%\.cache\huggingface\hub"
-set "LIST=%TEMP%\whisper-key-removal-%RANDOM%.txt"
-set "PYAPP_TARGET="
-if exist "%LIST%" del "%LIST%"
-
-for %%P in (whisper-key.exe whisper-key-hideable.exe) do (
-    tasklist /fi "imagename eq %%P" /nh 2>nul | find /i "%%P" >nul && taskkill /t /f /im %%P >nul 2>&1
-)
-
-if exist "%PYAPP_APP%\" (
-    set "PYAPP_TARGET=%PYAPP_APP%"
-    call :only_whisper_key_in_pyapp
-)
-if defined PYAPP_TARGET >> "%LIST%" echo %PYAPP_TARGET%
-
-for /d %%M in ("%HUB%\models--Systran--faster-whisper-*" "%HUB%\models--Systran--faster-distil-whisper-*" "%HUB%\models--mobiuslabsgmbh--faster-whisper-*" "%HUB%\models--distil-whisper--distil-large-v3.5-ct2" "%HUB%\models--csukuangfj--sherpa-onnx-streaming-zipformer-en-20M-2023-02-17") do (
-    >> "%LIST%" echo %%~fM
-)
-
-if exist "%APPDATA%\transcribekey\user_settings.yaml" (
-    if exist "%SETTINGS%\" >> "%LIST%" echo %SETTINGS%
-) else (
-    if exist "%SETTINGS%\" echo Keeping %SETTINGS% : start Transcribe Key once so it imports these settings, then run this again.
-)
-
-for %%F in ("%USERPROFILE%\Downloads\whisper-key*.exe" "%USERPROFILE%\Desktop\whisper-key*.exe" "%USERPROFILE%\OneDrive\Desktop\whisper-key*.exe") do (
-    if exist "%%~fF" >> "%LIST%" echo %%~fF
-)
-
-if not exist "%LIST%" (
-    echo Nothing left to remove.
-    goto :end
-)
-
-echo These will be deleted:
-echo.
-powershell -NoProfile -Command "$total = 0; foreach ($p in Get-Content -LiteralPath $env:LIST) { $size = (Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum; if (-not $size) { $size = (Get-Item -LiteralPath $p -Force).Length }; $total += $size; '   {0,8:N2} GB  {1}' -f ($size / 1GB), $p }; ''; '   Total: {0:N2} GB' -f ($total / 1GB)"
-echo.
-echo The faster-whisper models are only used by Whisper-based tools. Keep them if another app of yours uses them.
-choice /c YN /m "Delete everything listed above"
-if errorlevel 2 goto :cancelled
-if not errorlevel 1 goto :cancelled
-
-for /f "usebackq delims=" %%T in ("%LIST%") do (
-    if exist "%%T\" (rd /s /q "%%T") else (del /f /q "%%T")
-)
-echo.
-echo Whisper Key removed.
-goto :end
-
-:only_whisper_key_in_pyapp
-set "OTHER_PYAPP="
-for /d %%D in ("%PYAPP_ROOT%\data\*") do if /i not "%%~nxD"=="whisper-key-local" set "OTHER_PYAPP=1"
-if not defined OTHER_PYAPP set "PYAPP_TARGET=%PYAPP_ROOT%"
-exit /b 0
-
-:cancelled
-echo Nothing was deleted.
-goto :end
-
-:no_profile
-echo Your Windows profile folders could not be found. Nothing was deleted.
-
-:end
-if exist "%LIST%" del "%LIST%"
+set "SELF=%~f0"
+powershell -NoProfile -Command "$parts = (Get-Content -LiteralPath $env:SELF -Raw) -split '(?m)^#\s*POWERSHELL-BELOW\s*$', 2; Invoke-Expression $parts[1]"
 echo.
 pause
 exit /b 0
+
+# POWERSHELL-BELOW
+Write-Host ''
+Write-Host '=== Remove Whisper Key (the original app) ==='
+Write-Host 'Transcribe Key and your system Python are not touched.'
+Write-Host ''
+
+$localAppData = [Environment]::GetFolderPath('LocalApplicationData')
+$roamingAppData = [Environment]::GetFolderPath('ApplicationData')
+$userHome = [Environment]::GetFolderPath('UserProfile')
+if (-not $localAppData -or -not $roamingAppData -or -not $userHome) {
+    Write-Host 'Your Windows profile folders could not be found. Nothing was deleted.'
+    return
+}
+
+foreach ($processName in 'whisper-key', 'whisper-key-hideable') {
+    Get-Process -Name $processName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+Start-Sleep -Milliseconds 800
+
+$targets = New-Object System.Collections.Generic.List[string]
+
+$pyappData = Join-Path $localAppData 'pyapp\data'
+$pyappApp = Join-Path $pyappData 'whisper-key-local'
+if (Test-Path -LiteralPath $pyappApp -PathType Container) {
+    $targets.Add($pyappApp)
+    $otherApps = @(Get-ChildItem -LiteralPath $pyappData -Directory -Force | Where-Object { $_.Name -ne 'whisper-key-local' })
+    $pyappCache = Join-Path $localAppData 'pyapp\cache'
+    if ($otherApps.Count -eq 0 -and (Test-Path -LiteralPath $pyappCache -PathType Container)) {
+        $targets.Add($pyappCache)
+    }
+}
+
+$hub = Join-Path $userHome '.cache\huggingface\hub'
+if (Test-Path -LiteralPath $hub -PathType Container) {
+    foreach ($pattern in 'models--Systran--faster-whisper-*', 'models--Systran--faster-distil-whisper-*', 'models--mobiuslabsgmbh--faster-whisper-*', 'models--distil-whisper--distil-large-v3.5-ct2') {
+        Get-ChildItem -LiteralPath $hub -Directory -Force -Filter $pattern | ForEach-Object { $targets.Add($_.FullName) }
+    }
+}
+
+$settings = Join-Path $roamingAppData 'whisperkey'
+if (Test-Path -LiteralPath $settings -PathType Container) {
+    if (Test-Path -LiteralPath (Join-Path $roamingAppData 'transcribekey\user_settings.yaml') -PathType Leaf) {
+        $targets.Add($settings)
+    } else {
+        Write-Host "Keeping $settings : start Transcribe Key once so it imports these settings, then run this again."
+        Write-Host ''
+    }
+}
+
+$exeFolders = @((Join-Path $userHome 'Downloads'), [Environment]::GetFolderPath('Desktop'))
+try { $exeFolders += (New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path } catch { }
+foreach ($folder in ($exeFolders | Where-Object { $_ } | Select-Object -Unique)) {
+    if (Test-Path -LiteralPath $folder -PathType Container) {
+        Get-ChildItem -LiteralPath $folder -File -Force -Filter 'whisper-key*.exe' | ForEach-Object { $targets.Add($_.FullName) }
+    }
+}
+
+$targets = @($targets | Select-Object -Unique)
+if ($targets.Count -eq 0) {
+    Write-Host 'Nothing left to remove.'
+    return
+}
+
+function Get-TargetSize([string] $path) {
+    if (Test-Path -LiteralPath $path -PathType Leaf) { return (Get-Item -LiteralPath $path -Force).Length }
+    $sum = (Get-ChildItem -LiteralPath $path -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    if ($sum) { return $sum } else { return 0 }
+}
+
+Write-Host 'These will be deleted:'
+Write-Host ''
+$total = 0
+foreach ($target in $targets) {
+    $size = Get-TargetSize $target
+    $total += $size
+    Write-Host ('   {0,8:N2} GB  {1}' -f ($size / 1GB), $target)
+}
+Write-Host ''
+Write-Host ('   Total: {0:N2} GB' -f ($total / 1GB))
+Write-Host ''
+Write-Host 'The faster-whisper models are only used by Whisper-based tools. Keep them if another app of yours uses them.'
+$answer = Read-Host 'Delete everything listed above? (Y/N)'
+if ($answer -notmatch '^\s*[YyOo]') {
+    Write-Host 'Nothing was deleted.'
+    return
+}
+
+$failed = 0
+foreach ($target in $targets) {
+    try {
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            [IO.File]::Delete($target)
+        } else {
+            [IO.Directory]::Delete($target, $true)
+        }
+    } catch {
+        $failed += 1
+        Write-Host "   Could not delete $target : $($_.Exception.Message)"
+    }
+}
+Write-Host ''
+if ($failed -eq 0) { Write-Host 'Whisper Key removed.' } else { Write-Host 'Done, with the errors above.' }
