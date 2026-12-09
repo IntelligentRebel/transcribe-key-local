@@ -12,7 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Cached models load without network access
 
 ### Added
-- `install-windows.bat`: one-click install (Python environment, PyTorch CUDA or CPU, model download, shortcuts)
+- `install-windows.bat`: one-click install (Python environment, PyTorch CUDA or CPU, model download, shortcuts), in a folder you choose (defaults to the drive with the most free space); models, pip downloads and temporary files stay in that folder
+- A `models` folder next to the app's Python environment is used as the Hugging Face cache
 
 ### Removed
 - Whisper models, `initial_prompt` and `hotwords` (not supported by Cohere Transcribe)

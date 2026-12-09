@@ -245,6 +245,25 @@ class TestTranscriptionEngine(unittest.TestCase):
         self.assertTrue(messages[-1].startswith("Failed to load model"))
 
 
+class TestModelCachePath(unittest.TestCase):
+    def test_models_folder_next_to_venv_becomes_hf_cache(self):
+        import os
+        from unittest.mock import patch
+        from whisper_key.utils import setup_model_cache_path
+        with tempfile.TemporaryDirectory() as root:
+            venv = Path(root) / 'venv'
+            venv.mkdir()
+            with patch.object(sys, 'prefix', str(venv)), patch.dict(os.environ, {'HF_HOME': 'C:/elsewhere'}, clear=False):
+                setup_model_cache_path()
+                self.assertEqual(os.environ['HF_HOME'], 'C:/elsewhere')
+                (Path(root) / 'models').mkdir()
+                setup_model_cache_path()
+                self.assertEqual(os.environ['HF_HOME'], str(Path(root) / 'models'))
+                self.assertEqual(os.environ['HF_HUB_CACHE'], str(Path(root) / 'models' / 'hub'))
+                registry = ModelRegistry(transcription_models_config={})
+                self.assertEqual(registry.get_hf_cache_path(), str(Path(root) / 'models' / 'hub'))
+
+
 class TestConfigDefaults(unittest.TestCase):
     def test_defaults_define_both_cohere_models(self):
         from ruamel.yaml import YAML

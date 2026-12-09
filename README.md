@@ -31,7 +31,7 @@ Trade-offs versus Whisper: 14 languages instead of 99, and no `initial_prompt` o
 1. Install [Python](https://www.python.org/downloads/) 3.12 or 3.13 if you don't have it (the `py` launcher must work).
 2. Download [`install-windows.bat`](https://github.com/IntelligentRebel/transcribe-key-local/raw/master/install-windows.bat) and double-click it.
 
-The installer creates its own environment in `%LOCALAPPDATA%\TranscribeKey`, installs PyTorch with CUDA when it finds an NVIDIA GPU (CPU build otherwise), downloads the model, and adds a "Transcribe Key" shortcut to the desktop and Start menu. Run it again to update. To uninstall, delete that folder and the shortcuts.
+The installer asks where to install and suggests the drive with the most free space (about 12 GB needed). Everything goes in that one folder: the Python environment, PyTorch with CUDA when it finds an NVIDIA GPU (CPU build otherwise), the models and the temporary downloads, so nothing large lands on `C:` unless you pick it. It then adds a "Transcribe Key" shortcut to the desktop and Start menu. Run it again to update: it remembers the folder. To uninstall, delete that folder and the shortcuts.
 
 If you used Whisper Key before, your hotkeys, audio, clipboard and post-processing settings, your language and your voice commands are imported on first launch. Quit Whisper Key before starting Transcribe Key: both use the same default hotkeys.
 
@@ -172,7 +172,7 @@ Delete this file and restart app to reset to defaults.
 
 ## 📁 Model Cache
 
-Default path for transcription models (via Hugging Face, `HF_HOME` is respected):
+With `install-windows.bat`, models live in the `models` folder of the install folder. Otherwise, the default Hugging Face cache (`HF_HOME` is respected):
 - **Windows:** `%USERPROFILE%\.cache\huggingface\hub\`
 - **macOS:** `~/.cache/huggingface/hub/`
 

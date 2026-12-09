@@ -61,6 +61,12 @@ def setup_portaudio_path():
     if assets_dir.exists():
         os.environ['PATH'] = str(assets_dir) + os.pathsep + os.environ.get('PATH', '')
 
+def setup_model_cache_path():
+    models_dir = Path(sys.prefix).parent / 'models'
+    if models_dir.is_dir():
+        os.environ['HF_HOME'] = str(models_dir)
+        os.environ['HF_HUB_CACHE'] = str(models_dir / 'hub')
+
 def restart_or_exit(message_restart, message_exit):
     pyapp_exe = os.environ.get('PYAPP', '')
     if os.path.isfile(pyapp_exe):
