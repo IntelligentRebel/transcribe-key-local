@@ -106,6 +106,34 @@ class TestClipboardRestore(unittest.TestCase):
             self.assertFalse(manager._clipboard_paste("texte dicté"))
         self.assertEqual(copies, ["texte dicté", "contenu d'origine"])
 
+    def test_original_clipboard_is_restored_even_if_copy_fails(self):
+        try:
+            import whisper_key.clipboard_manager as clipboard_manager_module
+        except Exception as e:
+            self.skipTest(f"platform layer unavailable here: {e}")
+        from unittest.mock import MagicMock
+        manager = clipboard_manager_module.ClipboardManager.__new__(clipboard_manager_module.ClipboardManager)
+        manager.logger = MagicMock()
+        manager.paste_preserve_clipboard = True
+        manager.paste_pre_paste_delay = 0
+        manager.paste_clipboard_restore_delay = 0
+        manager.paste_keys = ['ctrl', 'v']
+        restored = []
+
+        def copy_private(text):
+            if text == "texte dicté":
+                raise OSError("clipboard busy")
+            restored.append(text)
+
+        with patch.object(clipboard_manager_module, 'pyperclip') as fake_pyperclip, \
+             patch.object(clipboard_manager_module, 'clipboard') as fake_clipboard, \
+             patch.object(clipboard_manager_module, 'keyboard') as fake_keyboard:
+            fake_pyperclip.paste.return_value = "contenu d'origine"
+            fake_clipboard.copy_private.side_effect = copy_private
+            self.assertFalse(manager._clipboard_paste("texte dicté"))
+            fake_keyboard.send_hotkey.assert_not_called()
+        self.assertEqual(restored, ["contenu d'origine"])
+
 
 class TestWhisperKeyImport(unittest.TestCase):
     def test_transcript_logging_is_not_carried_over(self):

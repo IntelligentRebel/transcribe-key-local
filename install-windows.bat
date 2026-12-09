@@ -185,18 +185,14 @@ exit /b 0
 
 :offer_old_cleanup
 set "OLD_DIR_TARGET="
-if defined OLD_DEFAULT if exist "%OLD_DEFAULT%\" set "OLD_DIR_TARGET=%OLD_DEFAULT%"
-if not defined OLD_DIR_TARGET goto :old_dir_checked
-set "OVERLAP=1"
-for /f "usebackq delims=" %%R in (`powershell -NoProfile -Command "$a = [IO.Path]::GetFullPath($env:APP_DIR).TrimEnd('\') + '\'; $o = [IO.Path]::GetFullPath($env:OLD_DIR_TARGET).TrimEnd('\') + '\'; $c = [StringComparison]::OrdinalIgnoreCase; if ($a.StartsWith($o, $c) -or $o.StartsWith($a, $c)) { 1 } else { 0 }"`) do set "OVERLAP=%%R"
-if not "%OVERLAP%"=="0" set "OLD_DIR_TARGET="
-:old_dir_checked
 set "OLD_MAIN="
 set "OLD_NANO="
-if not defined USERPROFILE goto :old_models_checked
-if exist "%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0\" set "OLD_MAIN=%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0"
-if exist "%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0-nano\" set "OLD_NANO=%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0-nano"
-:old_models_checked
+if defined OLD_DEFAULT if exist "%OLD_DEFAULT%\" set "OLD_DIR_TARGET=%OLD_DEFAULT%"
+if defined USERPROFILE if exist "%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0\" set "OLD_MAIN=%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0"
+if defined USERPROFILE if exist "%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0-nano\" set "OLD_NANO=%USERPROFILE%\.cache\huggingface\hub\models--CohereLabs--cohere-transcribe-2.0-nano"
+call :keep_if_separate OLD_DIR_TARGET
+call :keep_if_separate OLD_MAIN
+call :keep_if_separate OLD_NANO
 if not defined OLD_DIR_TARGET if not defined OLD_MAIN if not defined OLD_NANO exit /b 0
 echo Files from an earlier Transcribe Key install were found:
 if defined OLD_DIR_TARGET echo    %OLD_DIR_TARGET%
@@ -211,6 +207,14 @@ if defined OLD_MAIN rd /s /q "%OLD_MAIN%"
 if defined OLD_NANO rd /s /q "%OLD_NANO%"
 echo    Deleted.
 echo.
+exit /b 0
+
+:keep_if_separate
+if not defined %1 exit /b 0
+set "CHECK_TARGET_NAME=%1"
+set "OVERLAP=1"
+for /f "usebackq delims=" %%R in (`powershell -NoProfile -Command "$t = [Environment]::GetEnvironmentVariable($env:CHECK_TARGET_NAME); $a = [IO.Path]::GetFullPath($env:APP_DIR).TrimEnd('\') + '\'; $o = [IO.Path]::GetFullPath($t).TrimEnd('\') + '\'; $c = [StringComparison]::OrdinalIgnoreCase; if ($a.StartsWith($o, $c) -or $o.StartsWith($a, $c)) { 1 } else { 0 }"`) do set "OVERLAP=%%R"
+if not "%OVERLAP%"=="0" set "%1="
 exit /b 0
 
 :fail

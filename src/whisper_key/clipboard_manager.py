@@ -113,10 +113,9 @@ class ClipboardManager:
             if self.paste_preserve_clipboard:
                 original_content = pyperclip.paste()
 
-            if not self.copy_text(text):
-                return False
-
             try:
+                if not self.copy_text(text):
+                    return False
                 time.sleep(self.paste_pre_paste_delay)
                 keyboard.send_hotkey(*self.paste_keys)
                 print(f"   ✓ Auto-pasted via key simulation")
