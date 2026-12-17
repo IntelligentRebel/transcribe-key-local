@@ -403,6 +403,20 @@ class TranscriptionEngine:
         )
         return texts[0] if texts else ""
 
+    def _swap_model(self, new_model_key: str):
+        with self._swap_lock:
+            previous = self._loaded
+            self._loaded = None
+            del previous
+            self._release_memory()
+            try:
+                self._loaded = self._build_with_fallback(new_model_key)
+                self.model_key = new_model_key
+            except Exception:
+                if new_model_key != self.model_key:
+                    self._loaded = self._build_with_fallback(self.model_key)
+                raise
+
     def _load_model_async(self,
                           new_model_key: str,
                           progress_callback: Optional[Callable[[str], None]] = None):
@@ -417,22 +431,10 @@ class TranscriptionEngine:
                     self.logger.info(f"Loading transcription model: {new_model_key} (async)")
                     self._prepare_libraries()
 
-                    with self._swap_lock:
-                        previous = self._loaded
-                        self._loaded = None
-                        del previous
-                        self._release_memory()
-                        try:
-                            self._loaded = self._build_with_fallback(new_model_key)
-                            self.model_key = new_model_key
-                        except Exception:
-                            if new_model_key != self.model_key:
-                                self._loaded = self._build_with_fallback(self.model_key)
-                            raise
-                        loaded = self._loaded
-
-                    self._load_error = None
-                    self._print_ready_summary(new_model_key, loaded, time.perf_counter() - started)
+                    if self._loaded is None or self.model_key != new_model_key:
+                        self._swap_model(new_model_key)
+                        self._load_error = None
+                        self._print_ready_summary(new_model_key, self._loaded, time.perf_counter() - started)
 
                 self.logger.info(f"Transcription model [{new_model_key}] loaded successfully (async)")
                 if progress_callback:
@@ -513,8 +515,7 @@ class TranscriptionEngine:
     def change_model(self,
                      new_model_key: str,
                      progress_callback: Optional[Callable[[str], None]] = None):
-        already_loaded_or_loading = self._loaded is not None or self.is_loading()
-        if new_model_key == self.model_key and already_loaded_or_loading:
+        if new_model_key == self.model_key and self._loaded is not None and not self.is_loading():
             if progress_callback:
                 progress_callback("Model already loaded")
             return

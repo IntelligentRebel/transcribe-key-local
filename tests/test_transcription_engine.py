@@ -440,6 +440,34 @@ class TestBackgroundLoading(unittest.TestCase):
         engine.change_model("tiny", messages.append)
         self.assertEqual(messages[-1], "Model already loaded")
 
+    def test_same_model_requested_during_startup_reports_the_real_outcome(self):
+        engine = self.make_engine()
+        self.assertTrue(self.build_started.wait(30))
+        messages = []
+        engine.change_model("tiny", messages.append)
+        time.sleep(0.2)
+        self.assertNotIn("Model already loaded", messages)
+        self.release_build.set()
+        self.wait_until_idle(engine)
+        self.assertEqual(self.build_calls, ["tiny"])
+        self.assertEqual(messages[-1], "Model ready!")
+
+    def test_last_requested_model_wins(self):
+        self.release_build.set()
+        engine = self.make_engine()
+        self.wait_until_idle(engine)
+        self.release_build.clear()
+        self.build_started.clear()
+        messages = []
+        engine.change_model("other", messages.append)
+        self.assertTrue(self.build_started.wait(30))
+        engine.change_model("tiny", messages.append)
+        self.release_build.set()
+        self.wait_until_idle(engine)
+        self.assertEqual(engine.model_key, "tiny")
+        self.assertEqual(self.build_calls, ["tiny", "other", "tiny"])
+        self.assertIsNotNone(engine.model)
+
     def test_ready_summary_reports_time_per_step(self):
         import contextlib
         import io
