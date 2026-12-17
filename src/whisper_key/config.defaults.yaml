@@ -13,9 +13,9 @@ transcription: # Speech-to-text model settings (Cohere Transcribe 2.0)
     # See "models" below for more information
     model: transcribe-2
 
-    # Transcription device
-    # Options: auto (GPU when available, else CPU), cuda (NVIDIA GPU), cpu, mps (Apple Silicon)
-    device: auto
+    # Transcription device: the model runs there or not at all, there is never an automatic switch to another device
+    # Options: cuda (NVIDIA GPU), mps (Apple Silicon), cpu (only if you choose it, much slower)
+    device: "cuda | macos: mps"
 
     # Compute precision
     # Options: auto (bfloat16 on NVIDIA GPUs, float16 on Apple GPUs, float32 on CPU), bfloat16, float16, float32

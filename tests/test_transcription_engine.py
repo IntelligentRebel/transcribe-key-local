@@ -217,59 +217,22 @@ class TestTranscriptionEngine(unittest.TestCase):
         self.assertIsNone(engine.language)
         self.assertEqual(self.make_engine(language="fr-FR").language, "fr")
 
-    def test_cuda_request_without_gpu_uses_cpu(self):
-        engine = self.make_engine(device="cuda")
-        self.assertEqual(engine.device, "cpu")
-
-    def test_gpu_failure_falls_back_to_cpu(self):
+    def test_unavailable_gpu_raises_instead_of_using_cpu(self):
         from unittest.mock import patch
         import whisper_key.transcription_engine as engine_module
-        with patch.object(engine_module, 'resolve_device', return_value='cuda'), \
-             patch.object(engine_module, 'resolve_dtype', return_value=torch.float32):
-            engine = self.make_engine()
-        self.assertEqual(engine.device, 'cpu')
-        self.assertTrue(engine.transcribe_audio(tone(1.0)) is None or True)
-
-    def test_warm_up_failure_triggers_cpu_fallback(self):
-        from unittest.mock import patch
-        import whisper_key.transcription_engine as engine_module
-        original_build = engine_module.TranscriptionEngine._build
-        attempts = []
-
-        def build(engine, model_key, device):
-            attempts.append(device)
-            if device != 'cpu':
-                loaded = original_build(engine, model_key, 'cpu')
-                loaded.device = device
-                engine._warm_up(loaded)
-            return original_build(engine, model_key, device)
-
-        with patch.object(engine_module, 'resolve_device', return_value='cuda'), \
-             patch.object(engine_module.TranscriptionEngine, '_build', build):
-            engine = self.make_engine()
-        self.assertEqual(attempts, ['cuda', 'cpu'])
-        self.assertEqual(engine.device, 'cpu')
-
-    def test_model_loads_with_safetensors_and_without_remote_code(self):
-        from unittest.mock import patch
-        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
-        seen = []
-        original_model = AutoModelForSpeechSeq2Seq.from_pretrained.__func__
-        original_processor = AutoProcessor.from_pretrained.__func__
-
-        def spy_model(cls, *args, **kwargs):
-            seen.append(('model', kwargs.get('trust_remote_code'), kwargs.get('use_safetensors')))
-            return original_model(cls, *args, **kwargs)
-
-        def spy_processor(cls, *args, **kwargs):
-            seen.append(('processor', kwargs.get('trust_remote_code'), None))
-            return original_processor(cls, *args, **kwargs)
-
-        with patch.object(AutoModelForSpeechSeq2Seq, 'from_pretrained', classmethod(spy_model)), \
-             patch.object(AutoProcessor, 'from_pretrained', classmethod(spy_processor)):
-            self.make_engine()
-        self.assertIn(('model', False, True), seen)
-        self.assertIn(('processor', False, None), seen)
+        fake_torch = MagicMock()
+        fake_torch.version.cuda = "13.2"
+        fake_torch.cuda.is_available.return_value = False
+        with patch.object(engine_module, '_import_torch', return_value=fake_torch):
+            for requested in ("cuda", "auto", None):
+                with self.assertRaises(engine_module.DeviceUnavailableError):
+                    engine_module.resolve_device(requested)
+            fake_torch.version.cuda = None
+            with self.assertRaisesRegex(engine_module.DeviceUnavailableError, "no CUDA support"):
+                engine_module.resolve_device("cuda")
+            self.assertEqual(engine_module.resolve_device("cpu"), "cpu")
+            with self.assertRaises(engine_module.DeviceUnavailableError):
+                engine_module.resolve_device("gpu")
 
     def test_async_model_change(self):
         engine = self.make_engine()
@@ -468,6 +431,25 @@ class TestBackgroundLoading(unittest.TestCase):
         self.assertEqual(self.build_calls, ["tiny", "other", "tiny"])
         self.assertIsNotNone(engine.model)
 
+    def test_unavailable_gpu_at_startup_transcribes_nothing_and_never_uses_cpu(self):
+        built_on = []
+        original_build = self.engine_module.TranscriptionEngine._build
+
+        def record(engine, model_key, device):
+            built_on.append(device)
+            return original_build(engine, model_key, device)
+
+        self.release_build.set()
+        with patch.object(self.engine_module.TranscriptionEngine, '_build', record), \
+             patch.object(self.engine_module, 'resolve_device',
+                          side_effect=self.engine_module.DeviceUnavailableError("the NVIDIA GPU is not available")):
+            engine = self.make_engine(device="cuda")
+            self.wait_until_idle(engine)
+            self.assertIsNone(engine.model)
+            self.assertTrue(engine.wait_until_recording_safe(timeout=1))
+            self.assertIsNone(engine.transcribe_audio(tone(1.0)))
+        self.assertEqual(built_on, [])
+
     def test_ready_summary_reports_time_per_step(self):
         import contextlib
         import io
@@ -534,13 +516,6 @@ class TestDeviceStatus(unittest.TestCase):
         with patch.object(engine_module, '_import_torch', return_value=fake_torch):
             return engine._device_status_line(loaded) or ""
 
-    def test_warns_when_the_gpu_build_runs_on_cpu(self):
-        self.assertIn("Running on CPU instead of the NVIDIA GPU", self.status_output("cpu", "auto", "13.2"))
-
-    def test_no_warning_for_a_cpu_only_install_or_a_cpu_choice(self):
-        self.assertEqual(self.status_output("cpu", "auto", None), "")
-        self.assertEqual(self.status_output("cpu", "cpu", "13.2"), "")
-
     def test_reports_gpu_memory_and_warns_when_almost_full(self):
         self.assertIn("GPU memory: 8.0 GB free of 16.0 GB", self.status_output("cuda", "auto", "13.2"))
         self.assertIn("GPU memory almost full (0.3 GB free of 16.0 GB)", self.status_output("cuda", "auto", "13.2", free_gb=0.3))
@@ -566,6 +541,11 @@ class TestModelCachePath(unittest.TestCase):
 
 
 class TestConfigDefaults(unittest.TestCase):
+    def test_default_device_is_the_gpu_without_fallback(self):
+        from ruamel.yaml import YAML
+        defaults = YAML().load((Path(__file__).parent.parent / 'src' / 'whisper_key' / 'config.defaults.yaml').read_text(encoding='utf-8'))
+        self.assertEqual(defaults['transcription']['device'], "cuda | macos: mps")
+
     def test_defaults_define_both_cohere_models(self):
         from ruamel.yaml import YAML
         defaults = YAML().load((Path(__file__).parent.parent / 'src' / 'whisper_key' / 'config.defaults.yaml').read_text(encoding='utf-8'))

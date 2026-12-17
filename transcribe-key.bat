@@ -82,6 +82,7 @@ set "WORK_TMP=%APP_DIR%\.install-tmp"
 set "HF_HOME=%APP_DIR%\models"
 set "HF_HUB_CACHE=%APP_DIR%\models\hub"
 set "PIP_NO_CACHE_DIR=1"
+set "USE_HUB_KERNELS=NO"
 if not exist "%HF_HOME%" mkdir "%HF_HOME%"
 if exist "%WORK_TMP%" rd /s /q "%WORK_TMP%"
 mkdir "%WORK_TMP%"
@@ -152,7 +153,7 @@ if errorlevel 1 goto :fail
 if errorlevel 1 goto :fail
 
 echo [4/5] Checking GPU support...
-"%PY%" -c "import torch; ok = torch.cuda.is_available(); print('   GPU:', torch.cuda.get_device_name(0) if ok else 'none, Transcribe Key will run on CPU'); raise SystemExit(0 if ok else 3)"
+"%PY%" -c "import torch; ok = torch.cuda.is_available(); print('   GPU:', torch.cuda.get_device_name(0) if ok else 'none found. Transcribe Key needs an NVIDIA GPU with CUDA, or transcription.device set to cpu in its settings'); raise SystemExit(0 if ok else 3)"
 if errorlevel 3 if "%HAS_NVIDIA%"=="1" (
     echo    An NVIDIA GPU is present but PyTorch cannot use it.
     echo    Update the NVIDIA driver to the latest version, then run this installer again.
@@ -166,7 +167,7 @@ goto :model_checked
 
 :download_model
 echo    Downloading the model (about 4.3 GB)...
-"%PY%" -c "from transformers import AutoProcessor, AutoModelForSpeechSeq2Seq; AutoProcessor.from_pretrained('%MODEL%', trust_remote_code=False); AutoModelForSpeechSeq2Seq.from_pretrained('%MODEL%', dtype='bfloat16', use_safetensors=True, trust_remote_code=False); print('   Model ready')"
+"%PY%" -c "from transformers import AutoProcessor, AutoModelForSpeechSeq2Seq; AutoProcessor.from_pretrained('%MODEL%', trust_remote_code=False); AutoModelForSpeechSeq2Seq.from_pretrained('%MODEL%', dtype='bfloat16', use_safetensors=True, use_kernels=False, trust_remote_code=False); print('   Model ready')"
 if errorlevel 1 echo    Model download failed. It will be retried when Transcribe Key starts.
 
 :model_checked

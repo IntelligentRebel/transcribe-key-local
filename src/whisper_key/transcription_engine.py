@@ -2,6 +2,7 @@ import gc
 import importlib.util
 import os
 import logging
+import sys
 import threading
 import time
 from typing import Callable, Optional
@@ -18,6 +19,11 @@ LOW_GPU_MEMORY_GB = 1.0
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+os.environ["USE_HUB_KERNELS"] = "NO"
+
+
+class DeviceUnavailableError(RuntimeError):
+    pass
 
 
 def _import_torch():
@@ -30,24 +36,31 @@ def _import_model_loaders():
     return AutoModelForSpeechSeq2Seq, AutoProcessor
 
 
-def resolve_device(requested: str) -> str:
-    torch = _import_torch()
-    requested = (requested or "auto").lower()
-    cuda_ok = torch.cuda.is_available()
-    mps_ok = getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available()
+def default_device() -> str:
+    return "mps" if sys.platform == "darwin" else "cuda"
 
-    if requested in ("auto", "cuda") and cuda_ok:
-        return "cuda"
-    if requested in ("auto", "mps") and mps_ok:
-        return "mps"
+
+def resolve_device(requested: str) -> str:
+    requested = (requested or "auto").lower()
+    if requested == "auto":
+        requested = default_device()
+    if requested == "cpu":
+        return "cpu"
+
+    torch = _import_torch()
     if requested == "cuda":
         if torch.version.cuda is None:
-            print("   ✗ This PyTorch build has no CUDA support, re-run the installer to get the CUDA build")
-        else:
-            print("   ✗ CUDA not available (update the NVIDIA driver?), using CPU")
-    elif requested not in ("auto", "cpu"):
-        print(f"   ✗ Device '{requested}' not available, using CPU")
-    return "cpu"
+            raise DeviceUnavailableError(
+                "this PyTorch build has no CUDA support: run transcribe-key.bat again to install the CUDA build")
+        if not torch.cuda.is_available():
+            raise DeviceUnavailableError(
+                "the NVIDIA GPU is not available (switched off in G-Helper Eco mode, or driver problem)")
+        return "cuda"
+    if requested == "mps":
+        if getattr(torch.backends, "mps", None) is None or not torch.backends.mps.is_available():
+            raise DeviceUnavailableError("Apple Metal is not available on this Mac")
+        return "mps"
+    raise DeviceUnavailableError(f"unknown device '{requested}' (use cuda, mps or cpu)")
 
 
 def resolve_dtype(requested: str, device: str):
@@ -192,7 +205,7 @@ class TranscriptionEngine:
             if reraise:
                 raise
             print(f"   ✗ Model [{self.model_key}] could not be loaded: {e}")
-            print("     Loading will be tried again at your next dictation")
+            print("     Nothing runs on the CPU instead. Loading will be tried again at your next dictation")
         finally:
             self._libraries_ready.set()
             self._end_load()
@@ -218,7 +231,10 @@ class TranscriptionEngine:
             self._libraries_ready.set()
 
     def _start_gpu(self, torch):
-        if (self.requested_device or "auto").lower() not in ("auto", "cuda"):
+        requested = (self.requested_device or "auto").lower()
+        if requested == "auto":
+            requested = default_device()
+        if requested != "cuda":
             return
         try:
             if torch.cuda.is_available():
@@ -265,7 +281,7 @@ class TranscriptionEngine:
         source = self._get_model_source(model_key)
         processor = self._from_pretrained(processor_loader, source)
 
-        model_options = {"dtype": dtype, "use_safetensors": True}
+        model_options = {"dtype": dtype, "use_safetensors": True, "use_kernels": False}
         device_map = device_map_for(device)
         if device_map:
             model_options["device_map"] = device_map
@@ -292,19 +308,13 @@ class TranscriptionEngine:
             return None
         return FALLBACK_MAX_NEW_TOKENS
 
-    def _build_with_fallback(self, model_key: str) -> _LoadedModel:
+    def _build_on_requested_device(self, model_key: str) -> _LoadedModel:
         device = resolve_device(self.requested_device)
-        if device == "cpu":
-            return self._build(model_key, "cpu")
-        failure = None
         try:
             return self._build(model_key, device)
-        except Exception as e:
-            failure = str(e)
-        self.logger.error(f"Loading on {device} failed, retrying on CPU: {failure}")
-        print(f"   ✗ Loading on GPU failed ({failure}), falling back to CPU")
-        self._release_memory()
-        return self._build(model_key, "cpu")
+        except Exception:
+            self._release_memory()
+            raise
 
     def _announce_loading(self):
         print(f"🧠 Loading Cohere Transcribe model [{self.model_key}]...")
@@ -315,7 +325,7 @@ class TranscriptionEngine:
         started = time.perf_counter()
         try:
             self._prepare_libraries()
-            loaded = self._build_with_fallback(self.model_key)
+            loaded = self._build_on_requested_device(self.model_key)
             with self._swap_lock:
                 self._loaded = loaded
             self._load_error = None
@@ -323,7 +333,7 @@ class TranscriptionEngine:
 
         except Exception as e:
             self._load_error = str(e)
-            self.logger.error(f"Failed to load transcription model: {e}")
+            self.logger.error(f"Failed to load transcription model: {e}", exc_info=not isinstance(e, DeviceUnavailableError))
             raise
 
     def _print_ready_summary(self, model_key: str, loaded: _LoadedModel, total_seconds: float):
@@ -346,21 +356,17 @@ class TranscriptionEngine:
         print("\n".join(line for line in lines if line))
 
     def _device_status_line(self, loaded: _LoadedModel) -> Optional[str]:
+        if loaded.device != "cuda":
+            return None
         try:
             torch = _import_torch()
-            if loaded.device == "cuda":
-                free_bytes, total_bytes = torch.cuda.mem_get_info()
-                free_gb = free_bytes / 1024 ** 3
-                total_gb = total_bytes / 1024 ** 3
-                if free_gb < LOW_GPU_MEMORY_GB:
-                    return (f"   ⚠ GPU memory almost full ({free_gb:.1f} GB free of {total_gb:.1f} GB): "
-                            "another app is using the GPU, loading and transcription can be slow")
-                return f"   ✓ GPU memory: {free_gb:.1f} GB free of {total_gb:.1f} GB"
-            if (loaded.device == "cpu"
-                    and (self.requested_device or "auto").lower() in ("auto", "cuda")
-                    and torch.version.cuda is not None):
-                return ("   ⚠ Running on CPU instead of the NVIDIA GPU (GPU switched off or busy): "
-                        "loading and transcription are much slower")
+            free_bytes, total_bytes = torch.cuda.mem_get_info()
+            free_gb = free_bytes / 1024 ** 3
+            total_gb = total_bytes / 1024 ** 3
+            if free_gb < LOW_GPU_MEMORY_GB:
+                return (f"   ⚠ GPU memory almost full ({free_gb:.1f} GB free of {total_gb:.1f} GB): "
+                        "another app is using the GPU, loading and transcription can be slow")
+            return f"   ✓ GPU memory: {free_gb:.1f} GB free of {total_gb:.1f} GB"
         except Exception as e:
             self.logger.warning(f"Device status unavailable: {e}")
         return None
@@ -410,11 +416,11 @@ class TranscriptionEngine:
             del previous
             self._release_memory()
             try:
-                self._loaded = self._build_with_fallback(new_model_key)
+                self._loaded = self._build_on_requested_device(new_model_key)
                 self.model_key = new_model_key
             except Exception:
                 if new_model_key != self.model_key:
-                    self._loaded = self._build_with_fallback(self.model_key)
+                    self._loaded = self._build_on_requested_device(self.model_key)
                 raise
 
     def _load_model_async(self,
@@ -441,7 +447,7 @@ class TranscriptionEngine:
                     progress_callback("Model ready!")
 
             except Exception as e:
-                self.logger.error(f"Failed to load transcription model async: {e}")
+                self.logger.error(f"Failed to load transcription model async: {e}", exc_info=not isinstance(e, DeviceUnavailableError))
                 if progress_callback:
                     progress_callback(f"Failed to load model: {e}")
             finally:

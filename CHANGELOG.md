@@ -2,6 +2,14 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.2.1] - 2026-12-17
+
+### Fixed
+- Loading on an NVIDIA GPU failed with `No module named 'triton'`: Transformers 5.27 turns on Hub kernels by default, and loading straight onto the GPU (1.2.0) made it download a Liger RMSNorm kernel that needs triton, which Windows does not have. Hub kernels are now off (`use_kernels=False`, `USE_HUB_KERNELS=NO`), so no layer code is ever downloaded from Hugging Face
+
+### Changed
+- No CPU fallback anywhere: the model loads on the chosen device (`cuda` by default, `mps` on macOS) or not at all, with the reason in the console and a full traceback for unexpected errors. `cpu` stays available as an explicit choice; `auto` now means the platform's GPU
+
 ## [1.2.0] - 2026-12-17
 
 ### Changed

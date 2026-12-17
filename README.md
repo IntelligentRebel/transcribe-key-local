@@ -19,7 +19,7 @@ Trade-offs versus Whisper: 14 languages instead of 99, and no `initial_prompt` o
 - **Auto-Paste**: Transcribe directly to cursor
 - **Auto-Send**: Optionally auto-send with ENTER keypress
 - **Local/Offline**: Voice data never leaves your computer (the model is downloaded once from Hugging Face)
-- **GPU or CPU**: NVIDIA CUDA through PyTorch, Apple Silicon through Metal, CPU fallback
+- **GPU**: NVIDIA CUDA through PyTorch, Apple Silicon through Metal; never switches to the CPU on its own
 - **Cross-platform**: Works on Windows and macOS
 - **Voice Commands**: Trigger shortcuts, text snippets, and shell commands by voice — [docs](docs/voice-commands.md)
 - **Configurable**: Customize hotkeys, models, and [much more](#️-configuration)
@@ -89,13 +89,15 @@ See the **[Voice Commands Guide](docs/voice-commands.md)** for full details.
 
 ## ⚡ GPU Acceleration
 
-With `transcription.device: auto` (default), the model runs on the NVIDIA GPU when PyTorch can see it, on Apple Silicon through Metal, and on CPU otherwise. If loading on the GPU fails (driver problem, out of memory), Transcribe Key falls back to CPU for the session and says so in the console.
+The model runs on the NVIDIA GPU (Apple Silicon through Metal on a Mac). If the GPU is unavailable or loading fails there, Transcribe Key says why and transcribes nothing: it never switches to the CPU on its own. To run on the CPU on purpose, set `transcription.device: cpu` (much slower, prefer Nano).
+
+Transformers' Hub kernels are turned off: no layer code is downloaded from Hugging Face at load time, only the model weights the first time.
 
 Transcribe 2.0 needs about 4.5 GB of VRAM in bfloat16, Nano about 1 GB. On CPU, prefer Nano.
 
 The model loads in the background at startup. Hotkeys work as soon as PyTorch is loaded; if you dictate before the model is ready, the text appears once it is. The console then shows where the time went, for example `ready in 7.4 s (libraries 3.1 s, weights 3.6 s, warm-up 0.7 s)`, and the free GPU memory.
 
-If an NVIDIA GPU is present but the console says "Running on CPU", update the NVIDIA driver and run `transcribe-key.bat` again.
+If the console says the NVIDIA GPU is not available, switch G-Helper out of Eco mode or update the NVIDIA driver, then dictate again: loading is retried at each dictation. If it says the PyTorch build has no CUDA support, run `transcribe-key.bat` again.
 
 ## ⚙️ Configuration
 
@@ -109,7 +111,7 @@ Delete this file and restart app to reset to defaults.
 |--------|---------|-------|
 | **Transcription** |||
 | `transcription.model` | `transcribe-2` | `transcribe-2` or `transcribe-2-nano`, or any model added in `transcription.models` |
-| `transcription.device` | `auto` | auto, cuda, cpu or mps |
+| `transcription.device` | `cuda` / `mps` | cuda, mps or cpu. The model runs on that device or not at all |
 | `transcription.dtype` | `auto` | auto (bfloat16 on NVIDIA, float16 on Apple, float32 on CPU), bfloat16, float16, float32 |
 | `transcription.language` | `auto` | auto or ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh. Auto-detection is weaker on clips under ~4 s |
 | `transcription.transcript_mode` | `clean` | clean (drops fillers and stutters) or verbatim |
