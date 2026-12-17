@@ -115,8 +115,15 @@ def setup_transcription_engine(transcription_config, vad_manager, model_registry
         transcript_mode=transcription_config['transcript_mode'],
         beam_size=transcription_config['beam_size'],
         vad_manager=vad_manager,
-        model_registry=model_registry
+        model_registry=model_registry,
+        background_loading=True
     )
+
+def wait_until_recording_safe(transcription_engine, shutdown_event) -> bool:
+    while not transcription_engine.wait_until_recording_safe(timeout=0.2):
+        if shutdown_event.is_set():
+            return False
+    return True
 
 def setup_terminal_title(terminal_title_config):
     return TerminalTitle(frames_config=terminal_title_config)
@@ -286,19 +293,25 @@ def main():
         audio_recorder = setup_audio_recorder(audio_config, state_manager, vad_manager, streaming_manager, audio_devices)
         system_tray = setup_system_tray(tray_config, config_manager, state_manager, model_registry, console_config)
         state_manager.attach_components(audio_recorder, system_tray)
-        
-        hotkey_listener = setup_hotkey_listener(hotkey_config, state_manager, voice_commands_config['enabled'])
 
         system_tray.start()
         terminal_title.start()
         audio_devices.start()
+
+        if not wait_until_recording_safe(transcription_engine, shutdown_event):
+            return
+
+        hotkey_listener = setup_hotkey_listener(hotkey_config, state_manager, voice_commands_config['enabled'])
 
         if not check_auto_paste_permission_for_startup(
             clipboard_config['auto_paste'], config_manager, clipboard_manager
         ):
             return
 
-        print("🚀 Transcribe Key ready!")
+        if transcription_engine.is_loading():
+            print("🚀 Transcribe Key ready! (model still loading, you can already dictate)")
+        else:
+            print("🚀 Transcribe Key ready!")
         audio_feedback.play_ready_sound()
         config_manager.print_startup_hotkey_instructions()
         print("   [CTRL+C] to quit", flush=True)

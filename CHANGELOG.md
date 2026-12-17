@@ -2,6 +2,15 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.2.0] - 2026-12-17
+
+### Changed
+- The model loads in the background: the tray icon appears at once, hotkeys work as soon as PyTorch is loaded, and a dictation made while the model is still loading is transcribed when it is ready
+- Weights load straight onto the GPU (`device_map`, needs the new `accelerate` dependency) instead of going through RAM first
+- The console shows how long loading took per step (libraries, weights, warm-up), the free GPU memory, and a warning when the app runs on CPU although a CUDA build of PyTorch is installed
+- A model change asked while another load is running is queued instead of ignored; a failed load is tried again at the next dictation
+- Installer: on updates the model is no longer loaded into memory just to check that it is downloaded
+
 ## [1.1.0] - 2026-12-09
 
 ### Changed

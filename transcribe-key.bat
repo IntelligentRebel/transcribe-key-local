@@ -158,11 +158,18 @@ if errorlevel 3 if "%HAS_NVIDIA%"=="1" (
     echo    Update the NVIDIA driver to the latest version, then run this installer again.
 )
 
-echo [5/5] Downloading the Cohere Transcribe 2.0 model into %HF_HOME% (about 4.3 GB, skipped if already there)...
+echo [5/5] Checking the Cohere Transcribe 2.0 model in %HF_HOME%...
+"%PY%" -c "import sys; from whisper_key.model_registry import ModelRegistry; sys.exit(0 if ModelRegistry({'model': {'source': '%MODEL%'}}).is_model_cached('model') else 1)"
+if errorlevel 1 goto :download_model
+echo    Model already downloaded.
+goto :model_checked
+
+:download_model
+echo    Downloading the model (about 4.3 GB)...
 "%PY%" -c "from transformers import AutoProcessor, AutoModelForSpeechSeq2Seq; AutoProcessor.from_pretrained('%MODEL%', trust_remote_code=False); AutoModelForSpeechSeq2Seq.from_pretrained('%MODEL%', dtype='bfloat16', use_safetensors=True, trust_remote_code=False); print('   Model ready')"
-if errorlevel 1 (
-    echo    Model download failed. It will be retried when Transcribe Key starts.
-)
+if errorlevel 1 echo    Model download failed. It will be retried when Transcribe Key starts.
+
+:model_checked
 
 set "TEMP=%ORIG_TEMP%"
 set "TMP=%ORIG_TMP%"

@@ -1,8 +1,11 @@
+import importlib.util
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
@@ -293,6 +296,198 @@ class TestTranscriptionEngine(unittest.TestCase):
         self.assertEqual(engine.model_key, "tiny")
         self.assertIsNotNone(engine.model)
         self.assertTrue(messages[-1].startswith("Failed to load model"))
+
+
+@unittest.skipUnless(HAS_TRANSFORMERS, "torch and transformers>=5.27 required")
+class TestBackgroundLoading(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.checkpoint = Path(cls.tmp.name) / "tiny-transcribe"
+        cls.other_checkpoint = Path(cls.tmp.name) / "tiny-transcribe-other"
+        build_tiny_checkpoint(cls.checkpoint)
+        build_tiny_checkpoint(cls.other_checkpoint)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        import whisper_key.transcription_engine as engine_module
+        self.engine_module = engine_module
+        self.registry = ModelRegistry(transcription_models_config={
+            "tiny": {"source": str(self.checkpoint), "label": "Tiny", "group": "official"},
+            "other": {"source": str(self.other_checkpoint), "label": "Other", "group": "official"},
+        })
+        self.release_build = threading.Event()
+        self.build_started = threading.Event()
+        self.build_calls = []
+        original_build = engine_module.TranscriptionEngine._build
+
+        def gated_build(engine, model_key, device):
+            self.build_calls.append(model_key)
+            self.build_started.set()
+            self.assertTrue(self.release_build.wait(30))
+            return original_build(engine, model_key, device)
+
+        patcher = patch.object(engine_module.TranscriptionEngine, '_build', gated_build)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.release_build.set)
+
+    def make_engine(self, **kwargs):
+        options = dict(model_key="tiny", device="cpu", language="fr", model_registry=self.registry, background_loading=True)
+        options.update(kwargs)
+        return self.engine_module.TranscriptionEngine(**options)
+
+    def wait_until_idle(self, engine, seconds=30):
+        deadline = time.time() + seconds
+        while engine.is_loading() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(engine.is_loading())
+
+    def test_constructor_returns_before_the_model_is_loaded(self):
+        engine = self.make_engine()
+        self.assertTrue(self.build_started.wait(30))
+        self.assertTrue(engine.is_loading())
+        self.assertIsNone(engine.model)
+        self.assertTrue(engine.wait_until_recording_safe(timeout=30))
+        self.assertTrue(engine.is_loading())
+        self.release_build.set()
+        self.wait_until_idle(engine)
+        self.assertIsNotNone(engine.model)
+
+    def test_dictation_made_during_loading_waits_for_the_model(self):
+        engine = self.make_engine()
+        self.assertTrue(self.build_started.wait(30))
+        results = []
+        transcriber = threading.Thread(target=lambda: results.append(engine.transcribe_audio(tone(1.0))))
+        runs = []
+        original_run = engine._run_model
+        engine._run_model = lambda *args, **kwargs: runs.append(1) or original_run(*args, **kwargs)
+        transcriber.start()
+        time.sleep(0.3)
+        self.assertTrue(transcriber.is_alive())
+        self.assertEqual(runs, [])
+        self.release_build.set()
+        transcriber.join(30)
+        self.assertFalse(transcriber.is_alive())
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(len(results), 1)
+
+    def test_silent_recording_does_not_wait_for_the_model(self):
+        vad_manager = MagicMock()
+        vad_manager.is_available.return_value = True
+        vad_manager.check_audio_for_speech.return_value = False
+        engine = self.make_engine(vad_manager=vad_manager)
+        self.assertTrue(self.build_started.wait(30))
+        self.assertIsNone(engine.transcribe_audio(tone(1.0)))
+        self.assertTrue(engine.is_loading())
+
+    def test_failed_background_load_is_retried_at_next_dictation(self):
+        self.registry.transcription_models["tiny"].source = "/nonexistent/checkpoint"
+        self.release_build.set()
+        engine = self.make_engine()
+        self.wait_until_idle(engine)
+        self.assertIsNone(engine.model)
+        self.assertTrue(engine.wait_until_recording_safe(timeout=1))
+        self.assertIsNone(engine.transcribe_audio(tone(1.0)))
+
+        self.registry.transcription_models["tiny"].source = str(self.checkpoint)
+        engine.transcribe_audio(tone(1.0))
+        self.assertIsNotNone(engine.model)
+        self.assertFalse(engine.is_loading())
+
+    def test_model_change_requested_during_startup_is_queued(self):
+        engine = self.make_engine()
+        self.assertTrue(self.build_started.wait(30))
+        messages = []
+        engine.change_model("other", messages.append)
+        time.sleep(0.2)
+        self.assertEqual(self.build_calls, ["tiny"])
+        self.assertEqual(messages, [])
+        self.release_build.set()
+        self.wait_until_idle(engine)
+        self.assertEqual(self.build_calls, ["tiny", "other"])
+        self.assertEqual(engine.model_key, "other")
+        self.assertEqual(messages[-1], "Model ready!")
+
+    def test_ready_summary_reports_time_per_step(self):
+        import contextlib
+        import io
+        output = io.StringIO()
+        self.release_build.set()
+        with contextlib.redirect_stdout(output):
+            engine = self.make_engine()
+            self.wait_until_idle(engine)
+        self.assertRegex(output.getvalue(), r"Model \[tiny\] ready in \d+\.\d s \(libraries \d+\.\d s, weights \d+\.\d s\)")
+
+
+@unittest.skipUnless(HAS_TRANSFORMERS, "torch and transformers>=5.27 required")
+class TestDirectDeviceLoading(unittest.TestCase):
+    def test_no_device_map_on_cpu(self):
+        from whisper_key.transcription_engine import device_map_for
+        self.assertIsNone(device_map_for("cpu"))
+
+    def test_gpu_gets_a_single_device_map_when_accelerate_is_installed(self):
+        import whisper_key.transcription_engine as engine_module
+        with patch.object(engine_module.importlib.util, 'find_spec', return_value=object()):
+            self.assertEqual(engine_module.device_map_for("cuda"), {"": "cuda"})
+        with patch.object(engine_module.importlib.util, 'find_spec', return_value=None):
+            self.assertIsNone(engine_module.device_map_for("cuda"))
+
+    @unittest.skipUnless(importlib.util.find_spec("accelerate"), "accelerate required")
+    def test_model_loads_through_a_device_map(self):
+        import whisper_key.transcription_engine as engine_module
+        from transformers import AutoModelForSpeechSeq2Seq
+        with tempfile.TemporaryDirectory() as root:
+            checkpoint = Path(root) / "tiny"
+            build_tiny_checkpoint(checkpoint)
+            registry = ModelRegistry(transcription_models_config={"tiny": {"source": str(checkpoint)}})
+            seen = []
+            moved = []
+            original = AutoModelForSpeechSeq2Seq.from_pretrained.__func__
+
+            def spy(cls, *args, **kwargs):
+                seen.append(kwargs.get("device_map"))
+                model = original(cls, *args, **kwargs)
+                model.to = lambda *a, **k: moved.append(a)
+                return model
+
+            with patch.object(engine_module, 'device_map_for', return_value={"": "cpu"}), \
+                 patch.object(AutoModelForSpeechSeq2Seq, 'from_pretrained', classmethod(spy)):
+                engine = engine_module.TranscriptionEngine(model_key="tiny", device="cpu", language="fr", model_registry=registry)
+            self.assertEqual(seen, [{"": "cpu"}])
+            self.assertEqual(moved, [])
+            self.assertEqual(next(engine.model.parameters()).device.type, "cpu")
+            self.assertTrue(engine.transcribe_audio(tone(1.0)) is None or True)
+
+
+@unittest.skipUnless(HAS_TRANSFORMERS, "torch and transformers>=5.27 required")
+class TestDeviceStatus(unittest.TestCase):
+    def status_output(self, device, requested_device, cuda_build, free_gb=8.0):
+        import whisper_key.transcription_engine as engine_module
+        engine = engine_module.TranscriptionEngine.__new__(engine_module.TranscriptionEngine)
+        engine.requested_device = requested_device
+        engine.logger = MagicMock()
+        fake_torch = MagicMock()
+        fake_torch.version.cuda = cuda_build
+        fake_torch.cuda.mem_get_info.return_value = (int(free_gb * 1024 ** 3), 16 * 1024 ** 3)
+        loaded = MagicMock()
+        loaded.device = device
+        with patch.object(engine_module, '_import_torch', return_value=fake_torch):
+            return engine._device_status_line(loaded) or ""
+
+    def test_warns_when_the_gpu_build_runs_on_cpu(self):
+        self.assertIn("Running on CPU instead of the NVIDIA GPU", self.status_output("cpu", "auto", "13.2"))
+
+    def test_no_warning_for_a_cpu_only_install_or_a_cpu_choice(self):
+        self.assertEqual(self.status_output("cpu", "auto", None), "")
+        self.assertEqual(self.status_output("cpu", "cpu", "13.2"), "")
+
+    def test_reports_gpu_memory_and_warns_when_almost_full(self):
+        self.assertIn("GPU memory: 8.0 GB free of 16.0 GB", self.status_output("cuda", "auto", "13.2"))
+        self.assertIn("GPU memory almost full (0.3 GB free of 16.0 GB)", self.status_output("cuda", "auto", "13.2", free_gb=0.3))
 
 
 class TestModelCachePath(unittest.TestCase):

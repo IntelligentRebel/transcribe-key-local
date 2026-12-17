@@ -93,6 +93,8 @@ With `transcription.device: auto` (default), the model runs on the NVIDIA GPU wh
 
 Transcribe 2.0 needs about 4.5 GB of VRAM in bfloat16, Nano about 1 GB. On CPU, prefer Nano.
 
+The model loads in the background at startup. Hotkeys work as soon as PyTorch is loaded; if you dictate before the model is ready, the text appears once it is. The console then shows where the time went, for example `ready in 7.4 s (libraries 3.1 s, weights 3.6 s, warm-up 0.7 s)`, and the free GPU memory.
+
 If an NVIDIA GPU is present but the console says "Running on CPU", update the NVIDIA driver and run `transcribe-key.bat` again.
 
 ## ⚙️ Configuration
@@ -189,7 +191,7 @@ Built on [Whisper Key](https://github.com/PinW/whisper-key-local) by Pin Wang (M
 ## 📦 Dependencies
 
 **Cross-platform:**
-`torch` · `transformers` · `numpy` · `sounddevice` · `soxr` · `pyperclip` · `ruamel.yaml` · `pystray` · `Pillow` · `playsound3` · `ten-vad` · `hf-xet`
+`torch` · `transformers` · `accelerate` · `numpy` · `sounddevice` · `soxr` · `pyperclip` · `ruamel.yaml` · `pystray` · `Pillow` · `playsound3` · `ten-vad` · `hf-xet`
 
 **Windows:** `global-hotkeys` · `pywin32`
 
