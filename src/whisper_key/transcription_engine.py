@@ -168,12 +168,20 @@ class TranscriptionEngine:
             if self._pending_loads == 0:
                 self._idle.set()
 
-    def _start_initial_load(self, background_loading: bool):
+    def _start_load_thread(self, target, **kwargs):
         self._begin_load()
+        try:
+            threading.Thread(target=target, kwargs=kwargs, daemon=True).start()
+        except Exception:
+            self._end_load()
+            raise
+
+    def _start_initial_load(self, background_loading: bool):
         self._announce_loading()
         if background_loading:
-            threading.Thread(target=self._initial_load, kwargs={"reraise": False}, daemon=True).start()
+            self._start_load_thread(self._initial_load, reraise=False)
         else:
+            self._begin_load()
             self._initial_load(reraise=True)
 
     def _initial_load(self, reraise: bool):
@@ -418,7 +426,8 @@ class TranscriptionEngine:
                             self._loaded = self._build_with_fallback(new_model_key)
                             self.model_key = new_model_key
                         except Exception:
-                            self._loaded = self._build_with_fallback(self.model_key)
+                            if new_model_key != self.model_key:
+                                self._loaded = self._build_with_fallback(self.model_key)
                             raise
                         loaded = self._loaded
 
@@ -436,8 +445,7 @@ class TranscriptionEngine:
             finally:
                 self._end_load()
 
-        self._begin_load()
-        threading.Thread(target=_background_loader, daemon=True).start()
+        self._start_load_thread(_background_loader)
 
     def _wait_for_model(self) -> bool:
         if self.is_loading():
@@ -505,7 +513,8 @@ class TranscriptionEngine:
     def change_model(self,
                      new_model_key: str,
                      progress_callback: Optional[Callable[[str], None]] = None):
-        if new_model_key == self.model_key:
+        already_loaded_or_loading = self._loaded is not None or self.is_loading()
+        if new_model_key == self.model_key and already_loaded_or_loading:
             if progress_callback:
                 progress_callback("Model already loaded")
             return

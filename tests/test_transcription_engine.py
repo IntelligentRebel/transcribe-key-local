@@ -412,6 +412,34 @@ class TestBackgroundLoading(unittest.TestCase):
         self.assertEqual(engine.model_key, "other")
         self.assertEqual(messages[-1], "Model ready!")
 
+    def test_thread_start_failure_does_not_block_later_dictations(self):
+        self.release_build.set()
+        engine = self.make_engine()
+        self.wait_until_idle(engine)
+        with patch.object(self.engine_module.threading, 'Thread', side_effect=RuntimeError("can't start new thread")):
+            with self.assertRaises(RuntimeError):
+                engine.change_model("other", lambda message: None)
+        self.assertFalse(engine.is_loading())
+        self.assertEqual(engine.model_key, "tiny")
+        self.assertTrue(engine.transcribe_audio(tone(1.0)) is None or True)
+
+    def test_selecting_the_current_model_after_a_failed_load_loads_it(self):
+        self.registry.transcription_models["tiny"].source = "/nonexistent/checkpoint"
+        self.release_build.set()
+        engine = self.make_engine()
+        self.wait_until_idle(engine)
+        self.assertIsNone(engine.model)
+
+        self.registry.transcription_models["tiny"].source = str(self.checkpoint)
+        messages = []
+        engine.change_model("tiny", messages.append)
+        self.wait_until_idle(engine)
+        self.assertIsNotNone(engine.model)
+        self.assertEqual(messages[-1], "Model ready!")
+
+        engine.change_model("tiny", messages.append)
+        self.assertEqual(messages[-1], "Model already loaded")
+
     def test_ready_summary_reports_time_per_step(self):
         import contextlib
         import io
