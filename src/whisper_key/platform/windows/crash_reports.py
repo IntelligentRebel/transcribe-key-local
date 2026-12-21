@@ -201,6 +201,13 @@ def _dump_folders():
     return unique
 
 
+def _modified_time(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def _windows_path_key(path: str) -> str:
     if path.startswith("\\\\?\\"):
         path = path[4:]
@@ -212,23 +219,23 @@ def summarize_crash_dumps(app_prefix: str, since: float, already_reported: str, 
     lines = []
     for folder in (folders if folders is not None else _dump_folders()):
         try:
-            candidates = sorted(folder.glob("python*.dmp"), key=lambda path: path.stat().st_mtime)
+            candidates = sorted(folder.glob("python*.dmp"), key=_modified_time)
         except OSError:
             continue
         for path in candidates:
             try:
-                modified = path.stat().st_mtime
-                if modified < since or path.name in already_reported:
+                details = path.stat()
+                if details.st_mtime < since or path.name in already_reported:
                     continue
                 dump = read_minidump(path)
-            except (OSError, ValueError, struct.error):
+                if not any(_windows_path_key(name).startswith(prefix) for _base, _size, name in dump["modules"]):
+                    continue
+                description = describe_minidump(dump)
+            except (OSError, ValueError, struct.error, KeyError, IndexError, TypeError, UnicodeError):
                 continue
-            ours = any(_windows_path_key(name).startswith(prefix) for _base, _size, name in dump["modules"])
-            if not ours:
-                continue
-            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(modified))
-            size_mb = path.stat().st_size / 1024 ** 2
-            lines.append(f"Windows crash dump {path.name} ({when}, {size_mb:.0f} MB): {describe_minidump(dump)}")
+            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(details.st_mtime))
+            size_mb = details.st_size / 1024 ** 2
+            lines.append(f"Windows crash dump {path.name} ({when}, {size_mb:.0f} MB): {description}")
     return lines
 
 

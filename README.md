@@ -101,7 +101,7 @@ If the console says the NVIDIA GPU is not available, switch G-Helper out of Eco 
 
 ## 🩺 If Transcribe Key closes by itself
 
-Look at `crash.log` in the settings folder (`%APPDATA%\transcribekey`, `~/.transcribekey` on macOS). It is always on and only holds technical lines: each start and stop with its reason, the Python stack of every thread when a native crash happens, and a summary of Windows crash dumps of the app. A `START` line with no matching `STOP` means the app crashed or was killed. For more context, also turn on `logging.file.enabled` to get `app.log`.
+Look at `crash.log` in the settings folder (`%APPDATA%\transcribekey`, `~/.transcribekey` on macOS). It is always on and only holds technical lines: each start and stop with its reason, where unhandled errors happened (their messages are left out unless they come from Windows, PortAudio, CUDA or PyTorch), the Python stack of every thread when a native crash happens, and a summary of Windows crash dumps of the app. A `START` line with no matching `STOP` means the app crashed or was killed. For more context, also turn on `logging.file.enabled` to get `app.log`.
 
 ## ⚙️ Configuration
 

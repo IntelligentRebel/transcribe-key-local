@@ -342,7 +342,7 @@ def main():
     except Exception as e:
         if logger:
             logger.error(f"Unexpected error: {e}", exc_info=True)
-        crash_log.record_error(f"unexpected error, the app stops: {e}", sys.exc_info())
+        crash_log.record_error("unexpected error, the app stops", sys.exc_info())
         crash_log.set_exit_reason("stopped after an unexpected error (see ERROR above)")
         print(f"Error occurred: {e}")
 

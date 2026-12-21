@@ -248,8 +248,64 @@ class TestCrashLog(unittest.TestCase):
         text = self.text()
         self.assertIn('ERROR  pid', text)
         self.assertIn('unhandled exception in thread audio-worker', text)
-        self.assertIn('RuntimeError: PortAudio stream died', text)
+        self.assertIn('RuntimeError (message not recorded)', text)
         self.assertIn('    Traceback (most recent call last):', text)
+
+    def test_exception_messages_never_carry_dictated_text(self):
+        log = self.start()
+        dictated = 'mon code secret est 4417'
+        try:
+            try:
+                raise KeyError(dictated)
+            except KeyError:
+                raise ValueError(f'could not deliver {dictated!r}')
+        except ValueError:
+            log.record_error('delivery failed', sys.exc_info())
+        text = self.text()
+        self.assertNotIn(dictated, text)
+        self.assertIn('KeyError (message not recorded)', text)
+        self.assertIn('then, while handling it:', text)
+        self.assertIn('ValueError (message not recorded)', text)
+        self.assertIn('in test_exception_messages_never_carry_dictated_text', text)
+
+    def test_system_and_gpu_messages_are_kept(self):
+        log = self.start()
+        for error in (ModuleNotFoundError("No module named 'triton'"),
+                      RuntimeError('CUDA error: an illegal memory access was encountered\nmore'),
+                      OSError('Could not register audio device notifications: -2147221008')):
+            try:
+                raise error
+            except Exception:
+                log.record_error('failure', sys.exc_info())
+        text = self.text()
+        self.assertIn("ModuleNotFoundError: No module named 'triton'", text)
+        self.assertIn('RuntimeError: CUDA error: an illegal memory access was encountered', text)
+        self.assertNotIn('more', text)
+        self.assertIn('OSError: Could not register audio device notifications: -2147221008', text)
+
+    def test_log_is_trimmed_during_a_run_and_keeps_its_start_line(self):
+        log = self.start()
+        for _ in range(4):
+            log._file.write('x' * 1023 + '\n')
+        log._file.write(('y' * 1023 + '\n') * 700)
+        log._file.flush()
+        log._trim_open_log()
+        text = self.text()
+        self.assertLessEqual(len(text.encode('utf-8')), self.module.KEEP_BYTES + 1024)
+        self.assertTrue(text.startswith(log._start_line))
+        self.assertIn('NOTE   older lines of this run were removed', text)
+        log._write('ERROR', 'still writing after the trim')
+        self.assertTrue(self.text().rstrip().endswith('still writing after the trim'))
+        self.assertTrue(faulthandler.is_enabled())
+
+    def test_fault_reports_stop_when_they_keep_filling_the_log(self):
+        log = self.start()
+        for _ in range(self.module.TRIMS_BEFORE_FAULT_REPORTS_STOP):
+            log._file.write(('z' * 1023 + '\n') * 600)
+            log._file.flush()
+            log._trim_open_log()
+        self.assertFalse(faulthandler.is_enabled())
+        self.assertIn('fault reports turned off for this run', self.text())
 
     def test_big_log_is_trimmed_at_start(self):
         old = ''.join(f'2026-12-01 00:00:00  START  Transcribe Key 1.0, pid {n}\n2026-12-01 00:00:01  STOP   pid {n}: Ctrl+C\n'
