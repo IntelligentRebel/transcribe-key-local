@@ -33,40 +33,52 @@ def utf16_string(text):
     return struct.pack('<I', len(data)) + data
 
 
-def write_minidump(path, modules, exception=None, stack_words=()):
+def write_minidump(path, modules, exception=None, stack_words=(), full_memory_stack_base=None, stack_pointer=None,
+                   architecture=9):
     blobs = bytearray()
-    base_offset = 16 + 3 * 12
 
     def add(data):
-        offset = base_offset + len(blobs)
+        offset = 16 + len(blobs)
         blobs.extend(data)
         return offset
 
     name_rvas = [add(utf16_string(name)) for _base, _size, name in modules]
     module_list = struct.pack('<I', len(modules))
     for (base, size, _name), name_rva in zip(modules, name_rvas):
-        entry = struct.pack('<QIIII', base, size, 0, 0, name_rva) + bytes(108 - 24)
-        module_list += entry
-    module_rva = add(module_list)
-    streams = [(4, len(module_list), module_rva)]
+        module_list += struct.pack('<QIIII', base, size, 0, 0, name_rva) + bytes(108 - 24)
+    streams = [(4, len(module_list), add(module_list))]
+    system_info = struct.pack('<H', architecture) + bytes(54)
+    streams.append((7, len(system_info), add(system_info)))
 
     if exception:
         thread_id, code, address, parameters = exception
         params = list(parameters) + [0] * (15 - len(parameters))
+        context_location = bytes(8)
+        if stack_pointer is not None:
+            context = bytearray(1232)
+            struct.pack_into('<Q', context, 0x98, stack_pointer)
+            context_location = struct.pack('<II', len(context), add(bytes(context)))
         exception_stream = (struct.pack('<II', thread_id, 0)
                             + struct.pack('<IIQQII', code, 0, 0, address, len(parameters), 0)
-                            + struct.pack('<15Q', *params) + bytes(8))
+                            + struct.pack('<15Q', *params) + context_location)
         streams.append((6, len(exception_stream), add(exception_stream)))
         stack = b''.join(struct.pack('<Q', word) for word in stack_words)
-        stack_rva = add(stack)
-        thread_entry = struct.pack('<IIIIQQII', thread_id, 0, 0, 0, 0, 0, len(stack), stack_rva) + bytes(8)
+        if full_memory_stack_base is None:
+            stack_start, stack_rva = 0, add(stack)
+        else:
+            stack_start, stack_rva = full_memory_stack_base, 0
+            other_range = bytes(64)
+            data_rva = add(other_range + stack)
+            memory64 = struct.pack('<QQ', 2, data_rva) + struct.pack('<QQ', 0x900000, len(other_range)) \
+                + struct.pack('<QQ', full_memory_stack_base, len(stack))
+            streams.append((9, len(memory64), add(memory64)))
+        thread_entry = struct.pack('<IIIIQQII', thread_id, 0, 0, 0, 0, stack_start, len(stack), stack_rva) + bytes(8)
         thread_list = struct.pack('<I', 1) + thread_entry
         streams.append((3, len(thread_list), add(thread_list)))
 
-    header = struct.pack('<4sIII', b'MDMP', 0xA793, len(streams), 16)
     directory = b''.join(struct.pack('<III', *stream) for stream in streams)
-    directory += bytes(3 * 12 - len(directory))
-    Path(path).write_bytes(header + directory + bytes(blobs))
+    header = struct.pack('<4sIII', b'MDMP', 0xA793, len(streams), 16 + len(blobs))
+    Path(path).write_bytes(header + bytes(blobs) + directory)
 
 
 OUR_MODULES = [
@@ -96,6 +108,19 @@ class TestMinidumpSummary(unittest.TestCase):
         self.assertIn('exception 0xC0000005 (access violation) in c10.dll +0x123 while writing 0x18', line)
         self.assertIn('most recent first: libportaudio64bit.dll, c10.dll, python313.dll', line)
         self.assertNotIn('ucrtbase.dll', line.split('stack')[1])
+
+    def test_full_memory_dump_reads_the_stack_from_the_fault_stack_pointer(self):
+        stale_frames = [0x10010, 0x10020]
+        live_frames = [0x50020, 0x70010]
+        stack_base = 0x7FF000
+        write_minidump(self.folder / 'python.exe.321.dmp', OUR_MODULES,
+                       exception=(7, 0xC0000005, 0x50123, [0, 0x40]),
+                       stack_words=stale_frames + live_frames,
+                       full_memory_stack_base=stack_base, stack_pointer=stack_base + 8 * len(stale_frames))
+        line = crash_reports.summarize_crash_dumps(APP_PREFIX, 0, "", folders=[self.folder])[0]
+        self.assertIn('in libportaudio64bit.dll +0x123 while reading 0x40', line)
+        self.assertIn('most recent first: libportaudio64bit.dll, python313.dll', line)
+        self.assertNotIn('c10.dll', line)
 
     def test_dumps_of_other_python_programs_are_ignored(self):
         other = [(0x10000, 0x10000, r"C:\other\venv\Lib\site-packages\torch\lib\c10.dll")]

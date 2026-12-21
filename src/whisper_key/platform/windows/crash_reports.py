@@ -20,7 +20,13 @@ EXCEPTION_NAMES = {
 
 STREAM_THREAD_LIST = 3
 STREAM_MODULE_LIST = 4
+STREAM_MEMORY_LIST = 5
 STREAM_EXCEPTION = 6
+STREAM_SYSTEM_INFO = 7
+STREAM_MEMORY64_LIST = 9
+PROCESSOR_AMD64 = 9
+AMD64_CONTEXT_RSP_OFFSET = 0x98
+MAX_MEMORY_RANGES = 1_000_000
 MODULE_ENTRY_SIZE = 108
 THREAD_ENTRY_SIZE = 48
 MAX_STACK_BYTES = 512 * 1024
@@ -67,27 +73,68 @@ def read_minidump(path):
                 modules.append((base, size, _read_string(handle, name_rva)))
 
         exception = None
+        stack_pointer = None
         if STREAM_EXCEPTION in streams:
             _size, rva = streams[STREAM_EXCEPTION]
             thread_id = struct.unpack("<I", _read(handle, rva, 4))[0]
             code, _flags, _record, address, parameter_count = struct.unpack("<IIQQI", _read(handle, rva + 8, 28))
             parameters = struct.unpack("<15Q", _read(handle, rva + 8 + 32, 120))[:min(parameter_count, 15)]
             exception = {"thread_id": thread_id, "code": code, "address": address, "parameters": parameters}
+            context_size, context_rva = struct.unpack("<II", _read(handle, rva + 160, 8))
+            if _is_amd64(handle, streams) and context_rva and context_size >= AMD64_CONTEXT_RSP_OFFSET + 8:
+                stack_pointer = struct.unpack("<Q", _read(handle, context_rva + AMD64_CONTEXT_RSP_OFFSET, 8))[0]
 
         stack_words = []
         if exception and STREAM_THREAD_LIST in streams:
-            _size, rva = streams[STREAM_THREAD_LIST]
-            count = struct.unpack("<I", _read(handle, rva, 4))[0]
-            for index in range(min(count, 4096)):
-                entry = _read(handle, rva + 4 + index * THREAD_ENTRY_SIZE, THREAD_ENTRY_SIZE)
-                if struct.unpack_from("<I", entry, 0)[0] != exception["thread_id"]:
-                    continue
-                stack_size, stack_rva = struct.unpack_from("<II", entry, 32)
-                stack = _read(handle, stack_rva, min(stack_size, MAX_STACK_BYTES))
+            thread_stack = _thread_stack(handle, streams, exception["thread_id"])
+            start = stack_pointer if stack_pointer is not None else (thread_stack[0] if thread_stack else None)
+            if start is not None:
+                stack = _read_memory(handle, streams, thread_stack, start, MAX_STACK_BYTES)
                 stack_words = [value for (value,) in struct.iter_unpack("<Q", stack[:len(stack) // 8 * 8])]
-                break
 
     return {"modules": modules, "exception": exception, "stack_words": stack_words}
+
+
+def _is_amd64(handle, streams):
+    if STREAM_SYSTEM_INFO not in streams:
+        return True
+    return struct.unpack("<H", _read(handle, streams[STREAM_SYSTEM_INFO][1], 2))[0] == PROCESSOR_AMD64
+
+
+def _thread_stack(handle, streams, thread_id):
+    _size, rva = streams[STREAM_THREAD_LIST]
+    count = struct.unpack("<I", _read(handle, rva, 4))[0]
+    for index in range(min(count, 4096)):
+        entry = _read(handle, rva + 4 + index * THREAD_ENTRY_SIZE, THREAD_ENTRY_SIZE)
+        if struct.unpack_from("<I", entry, 0)[0] == thread_id:
+            start, stack_size, stack_rva = struct.unpack_from("<QII", entry, 24)
+            return start, stack_size, stack_rva
+    return None
+
+
+def _memory_ranges(handle, streams, thread_stack):
+    if thread_stack and thread_stack[2]:
+        yield thread_stack
+    if STREAM_MEMORY_LIST in streams:
+        rva = streams[STREAM_MEMORY_LIST][1]
+        count = min(struct.unpack("<I", _read(handle, rva, 4))[0], MAX_MEMORY_RANGES)
+        table = _read(handle, rva + 4, count * 16)
+        for start, size, data_rva in struct.iter_unpack("<QII", table):
+            yield start, size, data_rva
+    if STREAM_MEMORY64_LIST in streams:
+        rva = streams[STREAM_MEMORY64_LIST][1]
+        count, data_rva = struct.unpack("<QQ", _read(handle, rva, 16))
+        table = _read(handle, rva + 16, min(count, MAX_MEMORY_RANGES) * 16)
+        for start, size in struct.iter_unpack("<QQ", table):
+            yield start, size, data_rva
+            data_rva += size
+
+
+def _read_memory(handle, streams, thread_stack, address, length):
+    for start, size, data_rva in _memory_ranges(handle, streams, thread_stack):
+        if start <= address < start + size:
+            return _read(handle, data_rva + address - start, min(length, start + size - address))
+    return b""
 
 
 def _module_at(modules, address):
