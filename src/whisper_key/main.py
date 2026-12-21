@@ -28,6 +28,7 @@ from .instance_manager import guard_against_multiple_instances
 from .model_registry import ModelRegistry
 from .streaming_manager import StreamingManager
 from .voice_commands import VoiceCommandManager
+from . import crash_log
 from .utils import get_user_app_data_path, get_version
 
 def setup_logging(config_manager: ConfigManager):
@@ -65,15 +66,26 @@ def _remove_stale_log_file(log_file_path: str):
         pass
 
 def setup_exception_handler():
+    previous_handler = sys.excepthook
+
     def exception_handler(exc_type, exc_value, exc_traceback):
         if issubclass(exc_type, KeyboardInterrupt):
-            sys.__excepthook__(exc_type, exc_value, exc_traceback)
+            previous_handler(exc_type, exc_value, exc_traceback)
             return
-        
-        logging.getLogger().error("Uncaught exception", 
+
+        logging.getLogger().error("Uncaught exception",
                                  exc_info=(exc_type, exc_value, exc_traceback))
-    
+        if previous_handler is not sys.__excepthook__:
+            previous_handler(exc_type, exc_value, exc_traceback)
+
     sys.excepthook = exception_handler
+
+def setup_crash_log():
+    try:
+        return crash_log.CrashLog(get_user_app_data_path(), get_version()).start()
+    except Exception as e:
+        print(f"   ✗ Crash log unavailable: {e}")
+        return None
 
 def setup_audio_recorder(audio_config, state_manager, vad_manager, streaming_manager, audio_devices):
     return AudioRecorder(
@@ -186,6 +198,7 @@ def check_auto_paste_permission_for_startup(auto_paste_enabled, config_manager, 
 
 def setup_signal_handlers(shutdown_event):
     def signal_handler(signum, frame):
+        crash_log.set_exit_reason("Ctrl+C")
         shutdown_event.set()
 
     signal.signal(signal.SIGINT, signal_handler)
@@ -227,7 +240,8 @@ def main():
 
     mode_label = " [TEST]" if args.test else ""
     print(f"Starting Transcribe Key [{get_version()}]{mode_label}...")
-    
+    setup_crash_log()
+
     shutdown_event = threading.Event()
     setup_signal_handlers(shutdown_event)
     
@@ -326,11 +340,15 @@ def main():
         print("\nShutting down application...")
         
     except Exception as e:
-        logger.error(f"Unexpected error: {e}", exc_info=True)
+        if logger:
+            logger.error(f"Unexpected error: {e}", exc_info=True)
+        crash_log.record_error(f"unexpected error, the app stops: {e}", sys.exc_info())
+        crash_log.set_exit_reason("stopped after an unexpected error (see ERROR above)")
         print(f"Error occurred: {e}")
-        
+
     finally:
         shutdown_app(hotkey_listener, state_manager, logger)
+        crash_log.stop()
 
 if __name__ == "__main__":
     main()

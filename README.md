@@ -99,6 +99,10 @@ The model loads in the background at startup. Hotkeys work as soon as PyTorch is
 
 If the console says the NVIDIA GPU is not available, switch G-Helper out of Eco mode or update the NVIDIA driver, then dictate again: loading is retried at each dictation. If it says the PyTorch build has no CUDA support, run `transcribe-key.bat` again.
 
+## 🩺 If Transcribe Key closes by itself
+
+Look at `crash.log` in the settings folder (`%APPDATA%\transcribekey`, `~/.transcribekey` on macOS). It is always on and only holds technical lines: each start and stop with its reason, the Python stack of every thread when a native crash happens, and a summary of Windows crash dumps of the app. A `START` line with no matching `STOP` means the app crashed or was killed. For more context, also turn on `logging.file.enabled` to get `app.log`.
+
 ## ⚙️ Configuration
 
 Local settings at:

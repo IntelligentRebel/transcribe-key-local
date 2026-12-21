@@ -2,6 +2,14 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.2.2] - 2026-12-21
+
+### Added
+- `crash.log` in the settings folder, always on and tiny: one line when the app starts and one when it stops, with the reason (tray Exit, Ctrl+C, console window closed, Windows shutdown or logoff, unexpected error). A run with no stop line ended in a crash or was killed
+- Native crashes (inside PyTorch, CUDA, PortAudio...) write the Python stack of every thread to `crash.log`; unhandled errors in any thread are written with their traceback
+- At startup, Windows crash dumps of Transcribe Key (`%LOCALAPPDATA%\CrashDumps\python*.dmp`) from the last 30 days are summarized in `crash.log`: exception, module where it happened, modules on the crashing thread's stack. Only the dump headers are read
+- `crash.log` never holds dictated text and is trimmed to its last 256 KB when it passes 512 KB
+
 ## [1.2.1] - 2026-12-17
 
 ### Fixed

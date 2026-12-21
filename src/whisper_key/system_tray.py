@@ -4,6 +4,7 @@ import signal
 from typing import Optional, TYPE_CHECKING
 from pathlib import Path
 
+from . import crash_log
 from .utils import open_file
 from .platform import app, permissions, icons, console
 
@@ -312,7 +313,8 @@ class SystemTray:
             console.hide()
         console.start_minimize_monitor(console.hide)
 
-    def _quit_application_from_tray(self, icon=None, item=None):        
+    def _quit_application_from_tray(self, icon=None, item=None):
+        crash_log.set_exit_reason("Exit from the tray menu")
         os.kill(os.getpid(), signal.SIGINT)
     
     def update_state(self, new_state: str):
