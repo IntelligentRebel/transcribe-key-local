@@ -2,6 +2,31 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.3.0] - 2026-12-22
+
+### Fixed
+- The app closed by itself after a dictation when the clipboard held a whole number (a code, an amount, a year). pywin32 reads such text as a memory handle, Windows then finds a corrupted heap and kills the process. The clipboard is now written with direct Windows calls that never interpret the text
+- An image, files or formatted text on the clipboard were lost at each dictation, only plain text was put back. They now come back too (up to 256 MB)
+- Something copied while the dictation was being pasted is no longer overwritten
+- Hotkeys were dead during transcription and pasting: a press was silently ignored. Transcription now runs in its own thread, and the next recording can start while the previous one is transcribed; texts arrive in order
+- An error in a hotkey action stopped all hotkeys until restart
+- Loading two models at the same time could break every later load
+- Trimming `crash.log` doubled its line endings on Windows
+
+### Added
+- An unplugged or failing microphone no longer loses the dictation: what was recorded is transcribed
+- GPU memory full: the same recording is transcribed again in smaller parts. Other GPU errors: the model is reloaded and the same recording is tried again
+- A sound (the cancel sound) tells you when a recording, transcription or paste failed
+- Pasting waits until Ctrl, Shift, Alt and Win are released, so Shift+Win really sends Enter and not Shift+Enter
+- Closing the app lets the current dictation finish (5 seconds at most)
+- `transcribe-key.bat` offers to delete the Windows crash dumps already summarized in `crash.log`
+
+### Performance
+- The speech check before transcription stops at the first speech instead of scanning the whole recording: about 6 ms instead of 370 ms for one minute (measured on 2 CPU cores)
+- The weights file is read while the libraries load, which hides its disk time at a cold start
+- After a pause of more than a minute, the GPU is woken up while you speak; a GPU that no longer answers is found then, and the model reloads during the recording
+- The end of a recording is noticed within 20 ms instead of 100 ms, and the next 60 ms are recorded, so the last syllable is kept
+
 ## [1.2.2] - 2026-12-21
 
 ### Added

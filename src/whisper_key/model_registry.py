@@ -63,6 +63,21 @@ class ModelRegistry:
             glob.glob(os.path.join(snapshots_dir, '*', '*.safetensors'))
         )
 
+    def get_weight_files(self, key: str) -> list:
+        model = self.get_model(key)
+        if model and model.is_local_path:
+            return sorted(glob.glob(os.path.join(model.source, '*.safetensors')))
+        cache_folder = self.get_cache_folder(key)
+        if not cache_folder:
+            return []
+        model_dir = os.path.join(self.get_hf_cache_path(), cache_folder)
+        try:
+            with open(os.path.join(model_dir, 'refs', 'main'), encoding='utf-8') as ref_file:
+                revision = ref_file.read().strip()
+        except OSError:
+            return []
+        return sorted(glob.glob(os.path.join(model_dir, 'snapshots', revision, '*.safetensors')))
+
     def _is_streaming_model_cached(self, key: str) -> bool:
         model = self.streaming_models.get(key)
         if not model or not model.files:

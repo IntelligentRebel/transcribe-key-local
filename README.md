@@ -97,7 +97,11 @@ Transcribe 2.0 needs about 4.5 GB of VRAM in bfloat16, Nano about 1 GB. On CPU, 
 
 The model loads in the background at startup. Hotkeys work as soon as PyTorch is loaded; if you dictate before the model is ready, the text appears once it is. The console then shows where the time went, for example `ready in 7.4 s (libraries 3.1 s, weights 3.6 s, warm-up 0.7 s)`, and the free GPU memory.
 
-If the console says the NVIDIA GPU is not available, switch G-Helper out of Eco mode or update the NVIDIA driver, then dictate again: loading is retried at each dictation. If it says the PyTorch build has no CUDA support, run `transcribe-key.bat` again.
+If the console says the NVIDIA GPU is not available, switch G-Helper out of Eco mode or update the NVIDIA driver, then dictate again: loading is retried as soon as you start a recording. If it says the PyTorch build has no CUDA support, run `transcribe-key.bat` again.
+
+## 🔁 When something goes wrong
+
+You can start the next recording while the previous one is still being transcribed; texts are pasted in order. If the microphone is unplugged, what was recorded is transcribed. If the GPU runs out of memory or stops answering, the same recording is tried again, in smaller parts or after a reload. The cancel sound means that a dictation failed: the console says why.
 
 ## 🩺 If Transcribe Key closes by itself
 
@@ -150,7 +154,7 @@ Delete this file and restart app to reset to defaults.
 | `clipboard.delivery_method` | `paste` | paste (Ctrl+V) or type (direct injection) |
 | `clipboard.paste_hotkey` | `ctrl+v` / `cmd+v` | Paste key simulation |
 | `clipboard.paste_pre_paste_delay` | `0.05` | Delay after copy, before paste hotkey (seconds) |
-| `clipboard.paste_preserve_clipboard` | `true` | Restore clipboard after paste |
+| `clipboard.paste_preserve_clipboard` | `true` | Put back what was on the clipboard after the paste (text, formatted text, images, files) |
 | `clipboard.paste_clipboard_restore_delay` | `0.5` | Delay before clipboard restore (seconds) |
 | `clipboard.type_also_copy_to_clipboard` | `false` | Also copy to clipboard in type mode |
 | `clipboard.type_auto_enter_delay` | `0.15` | Delay before ENTER after typing (seconds) |
@@ -197,7 +201,7 @@ Built on [Whisper Key](https://github.com/PinW/whisper-key-local) by Pin Wang (M
 ## 📦 Dependencies
 
 **Cross-platform:**
-`torch` · `transformers` · `accelerate` · `numpy` · `sounddevice` · `soxr` · `pyperclip` · `ruamel.yaml` · `pystray` · `Pillow` · `playsound3` · `ten-vad` · `hf-xet`
+`torch` · `transformers` · `accelerate` · `numpy` · `sounddevice` · `soxr` · `pyperclip` (macOS) · `ruamel.yaml` · `pystray` · `Pillow` · `playsound3` · `ten-vad` · `hf-xet`
 
 **Windows:** `global-hotkeys` · `pywin32`
 

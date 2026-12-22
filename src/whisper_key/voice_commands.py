@@ -92,6 +92,7 @@ class VoiceCommandManager:
     def _send_hotkey(self, hotkey_str: str, trigger: str):
         keys = [k.strip() for k in hotkey_str.lower().split('+')]
         try:
+            keyboard.wait_for_modifiers_released()
             keyboard.send_hotkey(*keys)
             self.logger.info(f"Sent hotkey '{trigger}': {hotkey_str}")
             print(f"   ✓ Sent hotkey: {trigger} [{hotkey_str}]")

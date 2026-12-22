@@ -61,7 +61,7 @@ class CrashLog:
     def start(self):
         global _current
         existing = self._load_and_trim()
-        self._file = open(self.path, "a", encoding="utf-8", buffering=1)
+        self._file = open(self.path, "a", encoding="utf-8", buffering=1, newline="\n")
 
         previous = self._last_session(existing)
         if previous and not previous["stopped"]:
@@ -176,7 +176,7 @@ class CrashLog:
         except OSError:
             return ""
         try:
-            with open(self.path, "w", encoding="utf-8") as handle:
+            with open(self.path, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(existing)
         except OSError:
             pass
@@ -199,7 +199,7 @@ def _read_tail(path: str, size: int) -> str:
     with open(path, "rb") as handle:
         handle.seek(max(0, os.path.getsize(path) - size))
         data = handle.read(size)
-    text = data.decode("utf-8", errors="replace")
+    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
     newline = text.find("\n")
     return text[newline + 1:] if newline >= 0 else text
 

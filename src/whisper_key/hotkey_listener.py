@@ -1,5 +1,7 @@
 import logging
+import sys
 
+from . import crash_log
 from .platform import hotkeys
 from .state_manager import StateManager
 
@@ -86,13 +88,26 @@ class HotkeyListener:
             hotkey = config['combination'].lower().strip()
             self.hotkey_bindings.append([
                 hotkey,
-                config['callback'],
-                config.get('release_callback') or None,
+                self._guard(config['callback'], config['name']),
+                self._guard(config.get('release_callback'), config['name']),
                 False
             ])
             self.logger.info(f"Configured {config['name']} hotkey: {hotkey}")
 
         self.logger.info(f"Total hotkeys configured: {len(self.hotkey_bindings)}")
+
+    def _guard(self, callback, name: str):
+        if callback is None:
+            return None
+
+        def guarded_callback():
+            try:
+                callback()
+            except Exception as e:
+                self.logger.error(f"Hotkey action '{name}' failed: {e}", exc_info=True)
+                crash_log.record_error(f"hotkey action '{name}' failed, the hotkeys stay active", sys.exc_info())
+
+        return guarded_callback
 
     def _get_hotkey_combination_specificity(self, hotkey_config: dict) -> int:
         combination = hotkey_config['combination'].lower()

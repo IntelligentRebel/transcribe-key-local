@@ -78,30 +78,16 @@ class VadManager:
         vad_start_time = time.time()
 
         try:
-            audio_int16 = convert_audio_for_ten_vad(audio_data)
-            chunk_size = VAD_CHUNK_SIZE
-
-            probabilities = []
-            for i in range(0, len(audio_int16), chunk_size):
-                chunk = audio_int16[i:i + chunk_size]
-
-                # Make sure chunk meets TEN VAD 256-sample requirement
-                if len(chunk) < chunk_size:
-                    chunk = np.pad(chunk, (0, chunk_size - len(chunk)), mode='constant', constant_values=0)
-
-                out_probability, _ = self.ten_vad.process(chunk)
-                probabilities.append(out_probability)
-
-            # Capture processing time for performance monitoring
-            vad_time = (time.time() - vad_start_time) * 1000
-
             hysteresis = Hysteresis(high_threshold=self.vad_onset_threshold,
                                    low_threshold=self.vad_offset_threshold,
                                    frame_duration_sec=VAD_HOP_DURATION_SEC)
             speech_detected = hysteresis.detect_speech_in_probabilities(
-                probabilities,
+                self._speech_probabilities(audio_data),
                 self.vad_min_speech_duration
             )
+
+            # Capture processing time for performance monitoring
+            vad_time = (time.time() - vad_start_time) * 1000
 
             if speech_detected:
                 self.logger.info(f"TEN VAD check: SPEECH detected (duration: {duration:.2f}s, processing: {vad_time:.1f}ms)")
@@ -114,6 +100,18 @@ class VadManager:
             vad_time = (time.time() - vad_start_time) * 1000
             self.logger.warning(f"TEN VAD check failed after {vad_time:.1f}ms: {e}")
             return True
+
+    def _speech_probabilities(self, audio_data: np.ndarray):
+        detector = TenVad()
+        for start in range(0, len(audio_data), VAD_CHUNK_SIZE):
+            chunk = convert_audio_for_ten_vad(audio_data[start:start + VAD_CHUNK_SIZE])
+
+            # Make sure chunk meets TEN VAD 256-sample requirement
+            if len(chunk) < VAD_CHUNK_SIZE:
+                chunk = np.pad(chunk, (0, VAD_CHUNK_SIZE - len(chunk)), mode='constant', constant_values=0)
+
+            probability, _ = detector.process(chunk)
+            yield probability
 
     def create_continuous_detector(self, event_callback: Optional[Callable[[VadEvent], None]] = None) -> Optional["ContinuousVoiceDetector"]:
         if not self.vad_realtime_enabled or not self.ten_vad:
@@ -146,9 +144,6 @@ class Hysteresis:
         return self.speech_detected
 
     def detect_speech_in_probabilities(self, probabilities, min_speech_duration):
-        if not probabilities:
-            return False
-
         min_frames_for_speech = int(min_speech_duration / self.frame_duration_sec)
         consecutive_speech_count = 0
 
@@ -225,7 +220,7 @@ class ContinuousVoiceDetector:
                 pass
 
             if event != VadEvent.NO_EVENT:
-                threading.Thread(target=self._dispatch_event, args=(event,), daemon=True).start()
+                self._dispatch_event(event)
 
             return event
 

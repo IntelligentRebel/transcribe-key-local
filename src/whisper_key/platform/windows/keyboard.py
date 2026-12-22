@@ -1,5 +1,6 @@
 import ctypes
 import ctypes.wintypes as wintypes
+import time
 
 user32 = ctypes.windll.user32
 
@@ -13,6 +14,10 @@ EXTENDED_VKS = {
     0xA3, 0xA5, 0x5B, 0x5C, 0x2D, 0x2E, 0x24, 0x23,
     0x21, 0x22, 0x25, 0x26, 0x27, 0x28,
 }
+
+MODIFIER_VKS = (0x10, 0x11, 0x12, 0x5B, 0x5C)
+KEY_DOWN_MASK = 0x8000
+MODIFIER_POLL_INTERVAL = 0.01
 
 VK_RETURN = 0x0D
 VK_TAB = 0x09
@@ -108,7 +113,9 @@ def _make_unicode_input(char_code, flags=0):
 def _send(inputs):
     n = len(inputs)
     array = (INPUT * n)(*inputs)
-    user32.SendInput(n, array, ctypes.sizeof(INPUT))
+    accepted = user32.SendInput(n, array, ctypes.sizeof(INPUT))
+    if accepted != n:
+        raise OSError(f"Windows accepted {accepted} of {n} key events")
 
 
 def validate_delivery_method(method: str) -> str:
@@ -117,6 +124,15 @@ def validate_delivery_method(method: str) -> str:
 
 def set_delay(delay: float):
     pass
+
+
+def wait_for_modifiers_released(timeout: float = 1.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while any(user32.GetAsyncKeyState(vk) & KEY_DOWN_MASK for vk in MODIFIER_VKS):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(MODIFIER_POLL_INTERVAL)
+    return True
 
 
 def send_key(key: str):

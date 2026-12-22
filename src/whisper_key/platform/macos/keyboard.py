@@ -47,6 +47,10 @@ def set_delay(delay: float):
     logger.debug(f"Keyboard delay set to {delay}s")
 
 
+def wait_for_modifiers_released(timeout: float = 1.0) -> bool:
+    return True
+
+
 def send_key(key: str):
     if not _quartz_available:
         logger.warning("Cannot send key - Quartz not available")

@@ -192,6 +192,9 @@ class TestCrashLog(unittest.TestCase):
         sys.excepthook, threading.excepthook = self.saved_hooks
         if faulthandler.is_enabled():
             faulthandler.disable()
+        if self.module._current:
+            self.module._current._stopped_event.set()
+            self.module._current._file.close()
         self.tmp.cleanup()
 
     def start(self):

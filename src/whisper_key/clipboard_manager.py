@@ -2,8 +2,6 @@ import logging
 import time
 from typing import Optional
 
-import pyperclip
-
 from .platform import keyboard, clipboard
 from .utils import parse_hotkey
 
@@ -32,12 +30,11 @@ class ClipboardManager:
 
     def _test_clipboard_access(self):
         try:
-            pyperclip.paste()
+            clipboard.get_text()
             self.logger.info("Clipboard access test successful")
 
         except Exception as e:
-            self.logger.error(f"Clipboard access test failed: {e}")
-            raise
+            self.logger.warning(f"Clipboard is busy for now, it will be tried again at each dictation: {e}")
 
     def _print_status(self):
         hotkey_display = self.paste_hotkey.upper()
@@ -64,7 +61,7 @@ class ClipboardManager:
 
     def get_clipboard_content(self) -> Optional[str]:
         try:
-            clipboard_content = pyperclip.paste()
+            clipboard_content = clipboard.get_text()
 
             if clipboard_content:
                 return clipboard_content
@@ -89,7 +86,7 @@ class ClipboardManager:
 
     def clear_clipboard(self) -> bool:
         try:
-            pyperclip.copy("")
+            clipboard.copy_private("")
             return True
 
         except Exception as e:
@@ -98,6 +95,7 @@ class ClipboardManager:
 
     def _type_delivery(self, text: str) -> bool:
         try:
+            keyboard.wait_for_modifiers_released()
             keyboard.type_text(text)
             if self.type_also_copy_to_clipboard:
                 clipboard.copy_private(text)
@@ -107,28 +105,43 @@ class ClipboardManager:
             self.logger.error(f"Failed to inject text: {e}")
             return False
 
-    def _clipboard_paste(self, text: str) -> bool:
+    def _take_snapshot(self):
+        if not self.paste_preserve_clipboard:
+            return None
         try:
-            original_content = None
-            if self.paste_preserve_clipboard:
-                original_content = pyperclip.paste()
+            return clipboard.take_snapshot()
+        except Exception as e:
+            self.logger.warning(f"Clipboard content could not be saved before the dictation: {e}")
+            return None
 
-            try:
-                if not self.copy_text(text):
-                    return False
-                time.sleep(self.paste_pre_paste_delay)
-                keyboard.send_hotkey(*self.paste_keys)
-                print(f"   ✓ Auto-pasted via key simulation")
-            finally:
-                if original_content is not None:
-                    time.sleep(self.paste_clipboard_restore_delay)
-                    clipboard.copy_private(original_content)
+    def _restore_snapshot(self, snapshot, token):
+        if snapshot is None:
+            return
+        if token is not None:
+            time.sleep(self.paste_clipboard_restore_delay)
+        try:
+            clipboard.restore_snapshot(snapshot, token)
+        except Exception as e:
+            self.logger.warning(f"Clipboard content could not be put back after the dictation: {e}")
 
+    def _clipboard_paste(self, text: str) -> bool:
+        snapshot = self._take_snapshot()
+        token = None
+        try:
+            token = clipboard.copy_dictation(text)
+            time.sleep(self.paste_pre_paste_delay)
+            keyboard.wait_for_modifiers_released()
+            keyboard.send_hotkey(*self.paste_keys)
+            print(f"   ✓ Auto-pasted via key simulation")
             return True
 
         except Exception as e:
-            self.logger.error(f"Failed to simulate paste keypress: {e}")
+            self.logger.error(f"Failed to paste: {e}")
+            print("   ✗ Not pasted: copy the text from the line above")
             return False
+
+        finally:
+            self._restore_snapshot(snapshot, token)
 
     def execute_delivery(self, text: str) -> bool:
         if self.delivery_method == "type":
@@ -139,6 +152,7 @@ class ClipboardManager:
     def send_enter_key(self) -> bool:
         try:
             self.logger.info("Sending ENTER key to active application")
+            keyboard.wait_for_modifiers_released()
             keyboard.send_key('enter')
             print("   ✓ Text submitted with ENTER!")
 

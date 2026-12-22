@@ -97,6 +97,7 @@ call :close_running_app
 if errorlevel 1 goto :fail
 if exist "%APP_DIR%\tmp\" if exist "%VENV%\Scripts\transcribe-key.exe" rd /s /q "%APP_DIR%\tmp"
 call :offer_old_cleanup
+call :offer_crash_dump_cleanup
 
 set "PACKAGE=%LOCAL_SOURCE%"
 if defined LOCAL_SOURCE goto :source_ready
@@ -231,6 +232,23 @@ if defined OLD_DIR_TARGET rd /s /q "%OLD_DIR_TARGET%"
 if defined OLD_MAIN rd /s /q "%OLD_MAIN%"
 if defined OLD_NANO rd /s /q "%OLD_NANO%"
 echo    Deleted.
+echo.
+exit /b 0
+
+:offer_crash_dump_cleanup
+if not defined LOCALAPPDATA exit /b 0
+if not exist "%SETTINGS_DIR%\crash.log" exit /b 0
+set "FIND_DUMPS=Select-String -LiteralPath (Join-Path $env:SETTINGS_DIR 'crash.log') -Pattern 'Windows crash dump (python[\w.()-]*\.dmp) ' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique | ForEach-Object { Join-Path $env:LOCALAPPDATA (Join-Path 'CrashDumps' $_) } | Where-Object { Test-Path -LiteralPath $_ } | Get-Item"
+set "DUMP_SUMMARY="
+for /f "usebackq delims=" %%S in (`powershell -NoProfile -Command "$dumps = @(Invoke-Expression $env:FIND_DUMPS); if ($dumps.Count) { '{0} file(s), {1:N1} GB' -f $dumps.Count, (($dumps | Measure-Object Length -Sum).Sum / 1GB) }"`) do set "DUMP_SUMMARY=%%S"
+if not defined DUMP_SUMMARY exit /b 0
+echo Windows kept memory dumps of earlier Transcribe Key crashes in %LOCALAPPDATA%\CrashDumps: %DUMP_SUMMARY%
+echo They are already summarized in crash.log. Dumps of other programs are not touched.
+choice /c YN /m "Delete these dumps to free space"
+if errorlevel 2 exit /b 0
+if not errorlevel 1 exit /b 0
+powershell -NoProfile -Command "Invoke-Expression $env:FIND_DUMPS | Remove-Item -Force"
+if not errorlevel 1 echo    Deleted.
 echo.
 exit /b 0
 

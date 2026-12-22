@@ -198,6 +198,25 @@ class TestTranscriptionEngine(unittest.TestCase):
         result = engine.transcribe_audio(tone(2.0).reshape(-1, 1))
         self.assertTrue(result is None or isinstance(result, str))
 
+    def test_long_audio_gives_the_same_text_in_smaller_parts(self):
+        engine = self.make_engine()
+        rng = np.random.default_rng(3)
+        audio = (tone(80.0) * rng.uniform(0.2, 1.0, 80).repeat(16000)).astype(np.float32)
+        generated_rows = []
+        original_generate = engine._loaded.model.generate
+
+        def generate(**inputs):
+            generated_rows.append(len(inputs["input_features"]))
+            return original_generate(**inputs)
+
+        with patch.object(engine._loaded.model, 'generate', generate):
+            whole = engine._run_model(engine._loaded, audio, language="fr")
+            parts = engine._run_model(engine._loaded, audio, language="fr", max_rows=1)
+        self.assertEqual(generated_rows[0], len(generated_rows) - 1)
+        self.assertGreater(generated_rows[0], 1)
+        self.assertEqual(set(generated_rows[1:]), {1})
+        self.assertEqual(whole, parts)
+
     def test_empty_audio(self):
         engine = self.make_engine()
         self.assertIsNone(engine.transcribe_audio(np.array([], dtype=np.float32)))
@@ -347,6 +366,26 @@ class TestBackgroundLoading(unittest.TestCase):
         self.assertIsNone(engine.transcribe_audio(tone(1.0)))
         self.assertTrue(engine.is_loading())
 
+    def test_weights_are_read_ahead_only_when_memory_allows(self):
+        opened = []
+        original_open = open
+
+        def recording_open(path, *args, **kwargs):
+            opened.append(str(path))
+            return original_open(path, *args, **kwargs)
+
+        self.release_build.set()
+        engine = self.make_engine(background_loading=False)
+        weights = [str(self.checkpoint / "model.safetensors")]
+        self.assertEqual(self.registry.get_weight_files("tiny"), weights)
+        with patch.object(self.engine_module, 'open', recording_open, create=True):
+            with patch.object(engine, '_has_memory_for', return_value=False):
+                engine._read_weights_ahead()
+            self.assertEqual(opened, [])
+            with patch.object(engine, '_has_memory_for', return_value=True):
+                engine._read_weights_ahead()
+            self.assertEqual(opened, weights)
+
     def test_failed_background_load_is_retried_at_next_dictation(self):
         self.registry.transcription_models["tiny"].source = "/nonexistent/checkpoint"
         self.release_build.set()
@@ -354,7 +393,8 @@ class TestBackgroundLoading(unittest.TestCase):
         self.wait_until_idle(engine)
         self.assertIsNone(engine.model)
         self.assertTrue(engine.wait_until_recording_safe(timeout=1))
-        self.assertIsNone(engine.transcribe_audio(tone(1.0)))
+        with self.assertRaises(self.engine_module.TranscriptionFailedError):
+            engine.transcribe_audio(tone(1.0))
 
         self.registry.transcription_models["tiny"].source = str(self.checkpoint)
         engine.transcribe_audio(tone(1.0))
@@ -447,8 +487,104 @@ class TestBackgroundLoading(unittest.TestCase):
             self.wait_until_idle(engine)
             self.assertIsNone(engine.model)
             self.assertTrue(engine.wait_until_recording_safe(timeout=1))
-            self.assertIsNone(engine.transcribe_audio(tone(1.0)))
+            with self.assertRaises(self.engine_module.TranscriptionFailedError):
+                engine.transcribe_audio(tone(1.0))
         self.assertEqual(built_on, [])
+
+    def failing_run(self, engine, errors):
+        original_run = engine._run_model
+        calls = []
+
+        def run(*args, **kwargs):
+            calls.append(kwargs.get('max_rows'))
+            if errors:
+                raise errors.pop(0)
+            return original_run(*args, **kwargs) or 'texte'
+
+        engine._run_model = run
+        return calls
+
+    def ready_engine(self):
+        self.release_build.set()
+        engine = self.make_engine()
+        self.wait_until_idle(engine)
+        self.build_calls.clear()
+        return engine
+
+    def test_full_gpu_memory_retries_the_same_recording_in_smaller_parts(self):
+        engine = self.ready_engine()
+        calls = self.failing_run(engine, [torch.OutOfMemoryError("CUDA out of memory")])
+        self.assertIsNotNone(engine.transcribe_audio(tone(1.0)))
+        self.assertEqual(calls, [None, 1])
+        self.assertEqual(self.build_calls, [])
+
+    def test_gpu_error_reloads_the_model_and_keeps_the_recording(self):
+        engine = self.ready_engine()
+        first_model = engine.model
+        calls = self.failing_run(engine, [RuntimeError("CUDA error: unknown error")])
+        self.assertIsNotNone(engine.transcribe_audio(tone(1.0)))
+        self.assertEqual(calls, [None, None])
+        self.assertEqual(self.build_calls, ["tiny"])
+        self.assertIsNot(engine.model, first_model)
+
+    def test_repeated_gpu_error_is_reported_once_and_does_not_loop(self):
+        engine = self.ready_engine()
+        calls = self.failing_run(engine, [RuntimeError("CUDA error: device lost")] * 5)
+        with self.assertRaisesRegex(self.engine_module.TranscriptionFailedError, "restart Transcribe Key"):
+            engine.transcribe_audio(tone(1.0))
+        self.assertEqual(len(calls), 2)
+
+    def test_other_errors_do_not_reload_the_model(self):
+        engine = self.ready_engine()
+        calls = self.failing_run(engine, [ValueError("bad audio")])
+        with self.assertRaises(self.engine_module.TranscriptionFailedError):
+            engine.transcribe_audio(tone(1.0))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.build_calls, [])
+
+    def test_recording_start_during_a_gpu_reload_never_builds_two_models_at_once(self):
+        engine = self.ready_engine()
+        self.failing_run(engine, [RuntimeError("CUDA error: unknown error")])
+        self.release_build.clear()
+        self.build_started.clear()
+        transcriber = threading.Thread(target=lambda: engine.transcribe_audio(tone(1.0)))
+        transcriber.start()
+        self.assertTrue(self.build_started.wait(30))
+        for _ in range(5):
+            engine.wake_up()
+        self.release_build.set()
+        transcriber.join(30)
+        self.wait_until_idle(engine)
+        self.assertEqual(self.build_calls, ["tiny"])
+        self.assertIsNotNone(engine.model)
+
+    def test_wake_up_only_runs_after_a_pause_and_reloads_a_dead_gpu(self):
+        engine = self.ready_engine()
+        engine._loaded.device = "cuda"
+        with patch.object(engine, '_warm_up') as warm_up:
+            engine.wake_up()
+            time.sleep(0.1)
+            warm_up.assert_not_called()
+            engine._last_used -= self.engine_module.WAKE_UP_AFTER_SECONDS + 1
+            warm_up.side_effect = RuntimeError("CUDA error: device lost")
+            engine.wake_up()
+            self.wait_for(lambda: self.build_calls == ["tiny"])
+            self.wait_until_idle(engine)
+        self.assertIsNotNone(engine.model)
+
+    def test_failed_load_is_retried_as_soon_as_recording_starts(self):
+        self.registry.transcription_models["tiny"].source = "/nonexistent/checkpoint"
+        engine = self.ready_engine()
+        self.assertIsNone(engine.model)
+        self.registry.transcription_models["tiny"].source = str(self.checkpoint)
+        engine.wake_up()
+        self.wait_for(lambda: engine.model is not None)
+
+    def wait_for(self, condition, seconds=30):
+        deadline = time.time() + seconds
+        while not condition() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(condition())
 
     def test_ready_summary_reports_time_per_step(self):
         import contextlib

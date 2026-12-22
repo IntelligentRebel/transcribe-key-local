@@ -12,9 +12,11 @@ from .voice_activity_detection import VadEvent, VAD_CHUNK_SIZE
 class AudioRecorder:
     WHISPER_SAMPLE_RATE = 16000
     THREAD_JOIN_TIMEOUT = 2.0
-    RECORDING_SLEEP_INTERVAL = 100
+    RECORDING_SLEEP_INTERVAL = 20
+    STOP_TAIL_MS = 60
     STREAM_DTYPE = np.float32
     WASAPI_REOPEN_DELAY = 0.05
+    MIN_RECOVERED_SECONDS = 0.5
        
     def __init__(self,
                  on_vad_event: Callable[[VadEvent], None],
@@ -25,7 +27,7 @@ class AudioRecorder:
                  vad_manager = None,
                  streaming_manager = None,
                  on_streaming_result: Callable[[str, bool], None] = None,
-                 on_recording_error: Callable[[], None] = None,
+                 on_recording_error: Callable[[Optional[np.ndarray]], None] = None,
                  device = None):
 
         self.sample_rate = self.WHISPER_SAMPLE_RATE
@@ -35,6 +37,8 @@ class AudioRecorder:
         self.on_max_duration_reached = on_max_duration_reached
         self.on_recording_error = on_recording_error
         self.is_recording = False
+        self._capturing = False
+        self._end_lock = threading.Lock()
         self.audio_data = []
         self.recording_thread = None
         self.recording_start_time = None
@@ -126,6 +130,7 @@ class AudioRecorder:
         try:
             self.logger.info("Starting audio recording...")
             self.is_recording = True
+            self._capturing = True
             self.audio_data = []
             self.recording_start_time = time.time()
 
@@ -147,13 +152,19 @@ class AudioRecorder:
             self.is_recording = False
             return False
     
+    def _end_recording(self) -> bool:
+        with self._end_lock:
+            was_recording = self.is_recording
+            self.is_recording = False
+            return was_recording
+
     def stop_recording(self) -> Optional[np.ndarray]:
-        if not self.is_recording:
+        if not self._end_recording():
             return None
-        
-        self.is_recording = False
+
         self._wait_for_thread_finish()
-        
+        self._capturing = False
+
         return self._process_audio_data()
     
     def _process_audio_data(self) -> Optional[np.ndarray]:
@@ -161,7 +172,7 @@ class AudioRecorder:
             print("   ✗ No audio data recorded!")
             return None
 
-        audio_array = np.concatenate(self.audio_data, axis=0)
+        audio_array = np.concatenate(list(self.audio_data), axis=0)
 
         if self._needs_resampling():
             recording_rate = self._get_recording_sample_rate()
@@ -173,10 +184,10 @@ class AudioRecorder:
         return audio_array
     
     def cancel_recording(self):
-        if not self.is_recording:
+        if not self._end_recording():
             return
-        
-        self.is_recording = False
+
+        self._capturing = False
         self._wait_for_thread_finish()
         
         self.audio_data = []
@@ -193,9 +204,10 @@ class AudioRecorder:
                 vad_blocksize = VAD_CHUNK_SIZE
 
             def audio_callback(audio_data, frames, _time, status):
-                if self.is_recording:
+                if self._capturing:
                     self.audio_data.append(audio_data.copy())
 
+                if self.is_recording:
                     if self.continuous_vad and frames == vad_blocksize:
                         if needs_resampling:
                             chunk_16k = self._resample_audio(audio_data, recording_rate, self.WHISPER_SAMPLE_RATE)
@@ -225,35 +237,48 @@ class AudioRecorder:
                 # NOTE: WASAPI breaks if the calling thread is blocked or if audio
                 # playback runs from this thread. Reason unknown. Don't add synchronization
                 # or audio calls here — print messages before start_recording() returns instead.
+                reached_max_duration = False
                 while self.is_recording:
                     if not stream.active:
                         raise RuntimeError('Audio source disconnected or stopped')
-                    if self._check_max_duration_exceeded():
+                    if self._is_max_duration_exceeded():
+                        reached_max_duration = self._end_recording()
                         break
 
                     sd.sleep(self.RECORDING_SLEEP_INTERVAL)
 
+                if self._capturing:
+                    sd.sleep(self.STOP_TAIL_MS)
+                    self._capturing = False
+
         except Exception as e:
+            self._capturing = False
             self.logger.error(f"Error during audio recording: {e}", extra={'console_handled': True})
+            if not self._end_recording():
+                return
             print(f'   ✗ Recording failed: {e}')
-            self.is_recording = False
             if self.on_recording_error:
-                self.on_recording_error()
-    
-    def _check_max_duration_exceeded(self) -> bool:
-        if self.max_duration > 0 and self.recording_start_time:
-            elapsed_time = time.time() - self.recording_start_time
-            if elapsed_time >= self.max_duration:
-                self.logger.info(f"Maximum recording duration of {self.max_duration}s reached")
-                print(f"⏰ Maximum recording duration of {self.max_duration}s reached - stopping recording")
-                
-                self.is_recording = False
-                audio_data = self._process_audio_data()
-                
-                if self.on_max_duration_reached:
-                    self.on_max_duration_reached(audio_data)
-                return True
-        return False
+                self.on_recording_error(self._audio_before_interruption())
+            return
+
+        if reached_max_duration:
+            print(f"⏰ Maximum recording duration of {self.max_duration}s reached - stopping recording")
+            if self.on_max_duration_reached:
+                self.on_max_duration_reached(self._process_audio_data())
+
+    def _audio_before_interruption(self) -> Optional[np.ndarray]:
+        recorded_samples = sum(len(chunk) for chunk in list(self.audio_data))
+        if recorded_samples < self.MIN_RECOVERED_SECONDS * self._get_recording_sample_rate():
+            return None
+        return self._process_audio_data()
+
+    def _is_max_duration_exceeded(self) -> bool:
+        if self.max_duration <= 0 or not self.recording_start_time:
+            return False
+        if time.time() - self.recording_start_time < self.max_duration:
+            return False
+        self.logger.info(f"Maximum recording duration of {self.max_duration}s reached")
+        return True
     
     def get_recording_status(self) -> bool:
         return self.is_recording

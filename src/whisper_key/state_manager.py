@@ -1,7 +1,10 @@
 import logging
+import queue
 import time
 import threading
-from typing import Optional
+from typing import NamedTuple, Optional
+
+import numpy as np
 
 from .audio_recorder import AudioRecorder
 from .audio_devices import AudioDeviceManager
@@ -16,7 +19,15 @@ from .voice_activity_detection import VadEvent, VadManager
 from .voice_commands import VoiceCommandManager
 from .terminal_title import TerminalTitle
 
+class Dictation(NamedTuple):
+    audio_data: np.ndarray
+    use_auto_enter: bool
+    command_mode: bool
+
+
 class StateManager:
+    SHUTDOWN_WAIT_SECONDS = 5.0
+
     def __init__(self,
                  audio_recorder: AudioRecorder,
                  transcription_engine: TranscriptionEngine,
@@ -52,6 +63,10 @@ class StateManager:
         self._shutting_down = False
         self._command_mode = False
         self._state_lock = threading.Lock()
+        self._ui_lock = threading.RLock()
+        self._dictations = queue.Queue()
+        self._dictations_in_progress = 0
+        self._dictation_worker = None
         self._streaming_display_active = False
 
         self.logger = logging.getLogger(__name__)
@@ -62,19 +77,27 @@ class StateManager:
         self.audio_recorder = audio_recorder
         self.system_tray = OptionalComponent(system_tray)
 
-    def handle_recording_error(self):
+    def handle_recording_error(self, audio_data=None):
         self._recording_failed.set()
         self.audio_devices.request_refresh()
+        if audio_data is None:
+            self.audio_feedback.play_cancel_sound()
+            return
+        print("   ↪ Transcribing what was recorded before the interruption")
+        self._submit_dictation(audio_data, use_auto_enter=False)
 
-    def _audio_busy(self):
+    def _recorder_busy(self):
         recorder = self.audio_recorder
-        with self._state_lock:
-            is_processing = self.is_processing
         return (
-            self._audio_transition or is_processing
+            self._audio_transition
             or recorder.is_recording
             or (recorder.recording_thread is not None and recorder.recording_thread.is_alive())
         )
+
+    def _audio_busy(self):
+        with self._state_lock:
+            is_processing = self.is_processing
+        return is_processing or self._recorder_busy()
 
     def refresh_audio_devices(self):
         refresh_menu = False
@@ -93,19 +116,22 @@ class StateManager:
                 recording_failed = True
             refresh_menu = self._apply_audio_selection()
         if recording_failed:
-            self._update_ui_state('idle')
+            self._refresh_ui_state()
         elif refresh_menu:
             self.system_tray.refresh_menu()
 
     def _start_audio_recording(self, command_mode=False):
         with self._audio_lock:
-            if self._shutting_down or self._audio_busy():
+            if self._shutting_down:
+                return False
+            if self._recorder_busy():
+                print("⏳ The microphone is still closing after the last recording, try again...")
                 return False
             self._apply_audio_selection(allow_refresh=False)
             if not self.audio_devices.ready_to_record():
                 return False
             with self._state_lock:
-                if self.is_processing or self.is_model_loading:
+                if self.is_model_loading:
                     return False
                 self._command_mode = command_mode
                 started = self.audio_recorder.start_recording()
@@ -113,13 +139,21 @@ class StateManager:
                     self._command_mode = False
                 return started
 
-    def _update_ui_state(self, state: str):
-        self.system_tray.update_state(state)
-        self.terminal_title.update_state(state)
+    def _refresh_ui_state(self):
+        with self._ui_lock:
+            with self._state_lock:
+                if self.audio_recorder.get_recording_status():
+                    state = "recording"
+                elif self.is_processing or self.is_model_loading:
+                    state = "processing"
+                else:
+                    state = "idle"
+            self.system_tray.update_state(state)
+            self.terminal_title.update_state(state)
 
     def handle_max_recording_duration_reached(self, audio_data):
         self.logger.info("Max recording duration reached - starting transcription")
-        self._transcription_pipeline(audio_data, use_auto_enter=False)
+        self._submit_dictation(audio_data, use_auto_enter=False)
 
     def handle_vad_event(self, event: VadEvent):
         if event == VadEvent.SILENCE_TIMEOUT:
@@ -155,7 +189,7 @@ class StateManager:
             if stop_message:
                 print(stop_message)
             audio_data = self.audio_recorder.stop_recording()
-            self._transcription_pipeline(audio_data, use_auto_enter)
+            self._submit_dictation(audio_data, use_auto_enter)
             return True
         finally:
             with self._audio_lock:
@@ -172,16 +206,14 @@ class StateManager:
             with self._state_lock:
                 self._command_mode = False
             self.audio_feedback.play_cancel_sound()
-            self._update_ui_state("idle")
+            self._refresh_ui_state()
         finally:
             with self._audio_lock:
                 self._audio_transition = False
     
     def cancel_recording_hotkey_pressed(self) -> bool:
-        current_state = self.get_current_state()
-        
-        if current_state == "recording":
-            print("🎤 Recording cancelled!")            
+        if self.audio_recorder.get_recording_status():
+            print("🎤 Recording cancelled!")
             self.cancel_active_recording()
             return True
         else:
@@ -190,9 +222,7 @@ class StateManager:
     def start_recording(self):
         if not self.can_start_recording():
             current_state = self.get_current_state()
-            if current_state == 'processing':
-                print("⏳ Still processing previous recording...")
-            elif current_state == 'model_loading':
+            if current_state == 'model_loading':
                 print("⏳ Still loading model...")
             else:
                 print(f"⏳ Cannot record while {current_state}...")
@@ -210,7 +240,8 @@ class StateManager:
             print("\n🎤 Command mode activated! Speak a command...")
             self.config_manager.print_command_stop_instructions()
             self.audio_feedback.play_start_sound()
-            self._update_ui_state("recording")
+            self._refresh_ui_state()
+            self.transcription_engine.wake_up()
 
     def _begin_recording(self):
         success = self._start_audio_recording()
@@ -219,63 +250,99 @@ class StateManager:
             print("\n🎤 Recording started! Speak now...")
             self.config_manager.print_stop_instructions_based_on_config()
             self.audio_feedback.play_start_sound()
-            self._update_ui_state("recording")
+            self._refresh_ui_state()
+            self.transcription_engine.wake_up()
     
-    def _transcription_pipeline(self, audio_data, use_auto_enter: bool = False):
-        try:
-            with self._state_lock:
+    def _submit_dictation(self, audio_data, use_auto_enter: bool):
+        with self._state_lock:
+            command_mode = self._command_mode
+            self._command_mode = False
+            has_audio = audio_data is not None
+            if has_audio:
+                self._dictations_in_progress += 1
                 self.is_processing = True
-                command_mode = self._command_mode
-                self._command_mode = False
 
-            self.audio_feedback.play_stop_sound()
+        self.audio_feedback.play_stop_sound()
 
-            if audio_data is None:
-                return
-
+        if has_audio:
             duration = self.audio_recorder.get_audio_duration(audio_data)
             print(f"   ✓ Recorded {duration:.1f} seconds, transcribing...")
+            self._dictations.put(Dictation(audio_data, use_auto_enter, command_mode))
+            self._start_dictation_worker()
 
-            self._update_ui_state("processing")
+        self._refresh_ui_state()
 
-            transcribed_text = self.transcription_engine.transcribe_audio(audio_data)
-
-            if not transcribed_text:
+    def _start_dictation_worker(self):
+        with self._state_lock:
+            if self._dictation_worker is not None and self._dictation_worker.is_alive():
                 return
+            self._dictation_worker = threading.Thread(target=self._process_dictations, name="dictation-worker", daemon=True)
+            self._dictation_worker.start()
 
-            transcribed_text = self.text_postprocessor.process(transcribed_text)
-            print(f"   ✓ Transcribed: '{transcribed_text}'")
-            self._log_transcription(transcribed_text)
-
-            if command_mode:
-                self._handle_command_transcription(transcribed_text, use_auto_enter)
+    def _process_dictations(self):
+        while True:
+            dictation = self._dictations.get()
+            if dictation is None:
                 return
+            try:
+                self._transcribe_and_deliver(dictation)
+            except Exception as e:
+                self.logger.error(f"Error in processing workflow: {e}")
+                print(f"❌ Error processing recording: {e}")
+                self.audio_feedback.play_cancel_sound()
+            finally:
+                self._end_dictation()
 
-            success = self.clipboard_manager.deliver_transcription(
-                transcribed_text, use_auto_enter
-            )
+    def _transcribe_and_deliver(self, dictation: Dictation):
+        transcribed_text = self.transcription_engine.transcribe_audio(dictation.audio_data)
 
-            if success:
-                self.last_transcription = transcribed_text
-                self.audio_feedback.play_transcription_complete_sound()
-            
-        except Exception as e:
-            self.logger.error(f"Error in processing workflow: {e}")
-            print(f"❌ Error processing recording: {e}")
-        
-        finally:
-            with self._state_lock:
-                self.is_processing = False
+        if not transcribed_text:
+            return
+
+        transcribed_text = self.text_postprocessor.process(transcribed_text)
+        print(f"   ✓ Transcribed: '{transcribed_text}'")
+        self._log_transcription(transcribed_text)
+
+        if dictation.command_mode:
+            self._handle_command_transcription(transcribed_text, dictation.use_auto_enter)
+            return
+
+        success = self.clipboard_manager.deliver_transcription(
+            transcribed_text, dictation.use_auto_enter
+        )
+
+        if success:
+            self.last_transcription = transcribed_text
+            self.audio_feedback.play_transcription_complete_sound()
+        else:
+            self.audio_feedback.play_cancel_sound()
+
+    def _end_dictation(self):
+        with self._state_lock:
+            self._dictations_in_progress -= 1
+            self.is_processing = self._dictations_in_progress > 0
+            pending_model = None
+            if not self.is_processing:
                 pending_model = self._pending_model_change
-
-            if pending_model:
-                self.logger.info(f"Executing pending model change to: {pending_model}")
-                print(f"🔄 Processing complete, now switching to [{pending_model}] model...")
-                self._execute_model_change(pending_model)
                 self._pending_model_change = None
 
-            if not pending_model:
-                self._update_ui_state("idle")
+        if pending_model:
+            self.logger.info(f"Executing pending model change to: {pending_model}")
+            print(f"🔄 Processing complete, now switching to [{pending_model}] model...")
+            self._execute_model_change(pending_model)
+
+        self._refresh_ui_state()
+
+    def _finish_dictations(self):
+        with self._state_lock:
+            worker = self._dictation_worker
+            unfinished = self._dictations_in_progress
+        if worker is None or not worker.is_alive():
+            return
+        if unfinished:
+            print("⏳ Finishing the last dictation...")
+        self._dictations.put(None)
+        worker.join(timeout=self.SHUTDOWN_WAIT_SECONDS)
 
     def _log_transcription(self, text: str):
         log_config = self.config_manager.get_logging_config()
@@ -327,7 +394,8 @@ class StateManager:
         self.audio_devices.stop()
 
         if self.audio_recorder and self.audio_recorder.get_recording_status():
-            self.audio_recorder.stop_recording()
+            self.audio_recorder.cancel_recording()
+        self._finish_dictations()
 
         self.system_tray.stop()
         self.terminal_title.stop()
@@ -338,10 +406,7 @@ class StateManager:
             self.is_model_loading = loading
             
         if old_state != loading:
-            if loading:
-                self._update_ui_state("processing")
-            else:
-                self._update_ui_state("idle")
+            self._refresh_ui_state()
     
     def is_transcription_recording(self) -> bool:
         with self._state_lock:
@@ -349,16 +414,16 @@ class StateManager:
 
     def can_start_recording(self) -> bool:
         with self._state_lock:
-            return not (self.is_processing or self.is_model_loading or self.audio_recorder.get_recording_status())
+            return not (self.is_model_loading or self.audio_recorder.get_recording_status())
     
     def get_current_state(self) -> str:
         with self._state_lock:
             if self.is_model_loading:
                 return "model_loading"
-            elif self.is_processing:
-                return "processing"
             elif self.audio_recorder.get_recording_status():
                 return "recording"
+            elif self.is_processing:
+                return "processing"
             else:
                 return "idle"
     

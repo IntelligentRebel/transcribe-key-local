@@ -16,6 +16,9 @@ FALLBACK_MAX_NEW_TOKENS = 512
 WARMUP_SECONDS = 1.0
 SAMPLE_RATE = 16000
 LOW_GPU_MEMORY_GB = 1.0
+WAKE_UP_AFTER_SECONDS = 60.0
+READ_AHEAD_BUFFER_BYTES = 16 * 1024 * 1024
+READ_AHEAD_SPARE_MEMORY_BYTES = 2 * 1024 ** 3
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
@@ -24,6 +27,13 @@ os.environ["USE_HUB_KERNELS"] = "NO"
 
 class DeviceUnavailableError(RuntimeError):
     pass
+
+
+class TranscriptionFailedError(RuntimeError):
+    pass
+
+
+_ONE_BUILD_AT_A_TIME = threading.Lock()
 
 
 def _import_torch():
@@ -101,6 +111,18 @@ def normalize_transcript_mode(mode: Optional[str]) -> str:
     return mode if mode in TRANSCRIPT_MODES else "clean"
 
 
+def is_out_of_memory(error: BaseException) -> bool:
+    torch = _import_torch()
+    return isinstance(error, torch.OutOfMemoryError) or "out of memory" in str(error).lower()
+
+
+def is_gpu_error(error: BaseException) -> bool:
+    torch = _import_torch()
+    accelerator_error = getattr(torch, "AcceleratorError", torch.OutOfMemoryError)
+    return isinstance(error, (accelerator_error, torch.OutOfMemoryError)) or (
+        isinstance(error, RuntimeError) and any(name in str(error) for name in ("CUDA", "cuDNN", "CUBLAS", "cuBLAS")))
+
+
 def describe_device(device: str) -> str:
     if device == "cuda":
         torch = _import_torch()
@@ -153,7 +175,10 @@ class TranscriptionEngine:
         self._libraries_ready = threading.Event()
         self._libraries_seconds = None
         self._load_error = None
+        self._last_used = time.monotonic()
 
+        if background_loading:
+            threading.Thread(target=self._read_weights_ahead, name="weights-read-ahead", daemon=True).start()
         self._start_initial_load(background_loading)
 
     @property
@@ -209,6 +234,28 @@ class TranscriptionEngine:
         finally:
             self._libraries_ready.set()
             self._end_load()
+
+    def _read_weights_ahead(self):
+        try:
+            paths = self.registry.get_weight_files(self.model_key) if self.registry else []
+            total_bytes = sum(os.path.getsize(path) for path in paths)
+            if not paths or not self._has_memory_for(total_bytes):
+                return
+            buffer = bytearray(READ_AHEAD_BUFFER_BYTES)
+            for path in paths:
+                with open(path, "rb", buffering=0) as weights_file:
+                    while weights_file.readinto(buffer):
+                        if self._loaded is not None:
+                            return
+        except Exception as e:
+            self.logger.info(f"Weights were not read ahead: {e}")
+
+    def _has_memory_for(self, needed_bytes: int) -> bool:
+        try:
+            import psutil
+            return psutil.virtual_memory().available > needed_bytes + READ_AHEAD_SPARE_MEMORY_BYTES
+        except Exception:
+            return False
 
     def _quiet_transformers(self):
         try:
@@ -274,6 +321,10 @@ class TranscriptionEngine:
             self._set_progress_bars(True)
 
     def _build(self, model_key: str, device: str) -> _LoadedModel:
+        with _ONE_BUILD_AT_A_TIME:
+            return self._build_alone(model_key, device)
+
+    def _build_alone(self, model_key: str, device: str) -> _LoadedModel:
         model_loader, processor_loader = _import_model_loaders()
 
         started = time.perf_counter()
@@ -384,7 +435,8 @@ class TranscriptionEngine:
         except Exception:
             pass
 
-    def _run_model(self, loaded: _LoadedModel, audio: np.ndarray, language=None, max_new_tokens=None) -> str:
+    def _run_model(self, loaded: _LoadedModel, audio: np.ndarray, language=None, max_new_tokens=None,
+                   max_rows: Optional[int] = None) -> str:
         torch = _import_torch()
         inputs = loaded.processor.apply_transcription_request(
             audio,
@@ -399,15 +451,75 @@ class TranscriptionEngine:
         if limit:
             generate_kwargs["max_new_tokens"] = limit
 
+        audio_chunk_index = inputs.pop("audio_chunk_index")
+        row_count = len(audio_chunk_index)
+        rows_per_batch = max_rows or row_count
+        outputs = []
         with torch.inference_mode():
-            outputs = loaded.model.generate(**inputs, **generate_kwargs)
+            for start in range(0, row_count, rows_per_batch):
+                batch = {name: tensor[start:start + rows_per_batch] for name, tensor in inputs.items()}
+                outputs.extend(loaded.model.generate(**batch, **generate_kwargs).tolist())
 
-        texts = loaded.processor.decode(
-            outputs,
-            skip_special_tokens=True,
-            audio_chunk_index=inputs["audio_chunk_index"],
-        )
+        self._last_used = time.monotonic()
+        texts = loaded.processor.decode(outputs, skip_special_tokens=True, audio_chunk_index=audio_chunk_index)
         return texts[0] if texts else ""
+
+    def _run_loaded_model(self, audio: np.ndarray, max_rows: Optional[int] = None) -> str:
+        with self._swap_lock:
+            if self._loaded is None:
+                raise TranscriptionFailedError("no model is loaded")
+            return self._run_model(self._loaded, audio, language=self.language, max_rows=max_rows)
+
+    def _unload(self):
+        with self._swap_lock:
+            self._loaded = None
+        self._release_memory()
+
+    def _transcribe_with_recovery(self, audio: np.ndarray) -> str:
+        try:
+            return self._run_loaded_model(audio)
+        except Exception as e:
+            if not is_gpu_error(e):
+                raise
+            out_of_memory = is_out_of_memory(e)
+            self.logger.error(f"GPU error during transcription: {e}", exc_info=True)
+
+        if out_of_memory:
+            print("   ⚠ GPU memory full, trying the same recording again in smaller parts...")
+            self._release_memory()
+            try:
+                return self._run_loaded_model(audio, max_rows=1)
+            except Exception as e:
+                if not is_gpu_error(e):
+                    raise
+
+        print("   ⚠ GPU error, reloading the model to try the same recording again...")
+        self._unload()
+        if not self._retry_load():
+            raise TranscriptionFailedError("the GPU does not answer, close and restart Transcribe Key")
+        return self._run_loaded_model(audio, max_rows=1 if out_of_memory else None)
+
+    def wake_up(self):
+        if self.is_loading():
+            return
+        if self._loaded is None:
+            threading.Thread(target=self._retry_load, name="model-reload", daemon=True).start()
+        elif self._loaded.device != "cpu" and time.monotonic() - self._last_used > WAKE_UP_AFTER_SECONDS:
+            threading.Thread(target=self._wake_up_gpu, name="gpu-wake-up", daemon=True).start()
+
+    def _wake_up_gpu(self):
+        if not self._swap_lock.acquire(blocking=False):
+            return
+        try:
+            if self._loaded is not None:
+                self._warm_up(self._loaded)
+            return
+        except Exception as e:
+            self.logger.error(f"The GPU did not answer, reloading the model: {e}")
+        finally:
+            self._swap_lock.release()
+        self._unload()
+        self._retry_load()
 
     def _swap_model(self, new_model_key: str):
         with self._swap_lock:
@@ -489,17 +601,12 @@ class TranscriptionEngine:
                     return None
 
             if not self._wait_for_model():
-                return None
+                raise TranscriptionFailedError("the model could not be loaded")
 
             start_time = time.time()
             audio = np.asarray(audio_data, dtype=np.float32).flatten()
 
-            with self._swap_lock:
-                loaded = self._loaded
-                if loaded is None:
-                    print("   ✗ No model loaded, recording not transcribed")
-                    return None
-                transcribed_text = self._run_model(loaded, audio, language=self.language).strip()
+            transcribed_text = self._transcribe_with_recovery(audio).strip()
 
             transcription_time = time.time() - start_time
             audio_seconds = len(audio) / SAMPLE_RATE
@@ -514,9 +621,13 @@ class TranscriptionEngine:
             self.logger.info("Transcription was empty")
             return None
 
+        except TranscriptionFailedError:
+            raise
         except Exception as e:
             self.logger.error(f"Transcription failed: {e}", exc_info=True)
-            return None
+            if is_gpu_error(e):
+                raise TranscriptionFailedError("the GPU does not answer, close and restart Transcribe Key") from e
+            raise TranscriptionFailedError(str(e)) from e
 
     def change_model(self,
                      new_model_key: str,
