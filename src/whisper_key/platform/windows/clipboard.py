@@ -30,6 +30,9 @@ MAX_PRESERVED_BYTES = 256 * 1024 * 1024
 MAX_PRESERVE_SECONDS = 0.3
 OPEN_ATTEMPTS = 50
 OPEN_RETRY_DELAY = 0.02
+WM_NULL = 0
+SMTO_ABORTIFHUNG = 0x0002
+OWNER_TIMEOUT_MS = 200
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +55,11 @@ _GetClipboardData = _declare(_user32, "GetClipboardData", wintypes.HANDLE, winty
 _IsClipboardFormatAvailable = _declare(_user32, "IsClipboardFormatAvailable", wintypes.BOOL, wintypes.UINT)
 _EnumClipboardFormats = _declare(_user32, "EnumClipboardFormats", wintypes.UINT, wintypes.UINT)
 _RegisterClipboardFormat = _declare(_user32, "RegisterClipboardFormatW", wintypes.UINT, wintypes.LPCWSTR)
+_CountClipboardFormats = _declare(_user32, "CountClipboardFormats", ctypes.c_int)
+_GetClipboardOwner = _declare(_user32, "GetClipboardOwner", wintypes.HWND)
+_SendMessageTimeout = _declare(
+    _user32, "SendMessageTimeoutW", wintypes.LPARAM, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+    wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
 _GlobalAlloc = _declare(_kernel32, "GlobalAlloc", wintypes.HGLOBAL, wintypes.UINT, ctypes.c_size_t)
 _GlobalFree = _declare(_kernel32, "GlobalFree", wintypes.HGLOBAL, wintypes.HGLOBAL)
 _GlobalLock = _declare(_kernel32, "GlobalLock", wintypes.LPVOID, wintypes.HGLOBAL)
@@ -125,9 +133,9 @@ def _holds_dictation(token: bytes) -> bool:
     return data is not None and data[:len(token)] == token
 
 
-def _replace_contents(contents, only_if_holding: bytes = None) -> bool:
+def _replace_contents(contents, only_if=None) -> bool:
     with _OpenedClipboard():
-        if only_if_holding is not None and not _holds_dictation(only_if_holding):
+        if only_if is not None and not only_if():
             return False
         try:
             if not _EmptyClipboard():
@@ -171,7 +179,17 @@ def _available_formats():
     return formats
 
 
+def _owner_answers() -> bool:
+    owner = _GetClipboardOwner()
+    if not owner:
+        return True
+    answer = ctypes.c_size_t()
+    return bool(_SendMessageTimeout(owner, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, OWNER_TIMEOUT_MS, ctypes.byref(answer)))
+
+
 def take_snapshot():
+    if not _owner_answers():
+        raise TimeoutError("the program that owns the clipboard does not answer")
     contents = []
     preserved_bytes = 0
     with _OpenedClipboard():
@@ -194,4 +212,7 @@ def take_snapshot():
 
 
 def restore_snapshot(contents, token: bytes = None) -> bool:
-    return _replace_contents(_private(contents) if contents else [], only_if_holding=token)
+    def still_ours():
+        return _holds_dictation(token) if token is not None else _CountClipboardFormats() == 0
+
+    return _replace_contents(_private(contents) if contents else [], only_if=still_ours)

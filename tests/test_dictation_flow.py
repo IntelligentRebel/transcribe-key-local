@@ -201,7 +201,22 @@ class DictationFlowTests(unittest.TestCase):
         threading.Timer(0.3, self.release_transcription.set).start()
         self.manager.shutdown()
         self.assertEqual(self.events, [("dictée 1, 1.6 s", False)])
-        self.assertFalse(self.manager._dictation_worker.is_alive())
+        self.wait_for(lambda: not self.manager._dictation_worker.is_alive())
+
+    def test_closing_the_app_waits_for_a_recording_that_is_being_handed_over(self):
+        self.start().speak(1)
+        hand_over = self.manager._submit_dictation
+
+        def slow_hand_over(*args, **kwargs):
+            time.sleep(0.3)
+            hand_over(*args, **kwargs)
+
+        self.manager._submit_dictation = slow_hand_over
+        stopper = threading.Thread(target=self.manager.stop_recording)
+        stopper.start()
+        self.wait_for(lambda: self.manager._audio_transition and not self.recorder.is_recording)
+        self.manager.shutdown()
+        self.assertEqual(self.events, [("dictée 1, 1.6 s", False)])
 
     def test_closing_the_app_does_not_wait_forever(self):
         self.release_transcription.clear()

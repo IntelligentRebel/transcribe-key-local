@@ -19,7 +19,7 @@ def take_snapshot():
 
 
 def restore_snapshot(contents, token: str = None) -> bool:
-    if token is not None and pyperclip.paste() != token:
+    if pyperclip.paste() != (token or ""):
         return False
     pyperclip.copy(contents)
     return True

@@ -24,12 +24,15 @@ class FakeWindows:
         self.busy_attempts = 0
         self.fail_on_format = None
         self.freed = []
+        self.owner = None
+        self.owner_answers = True
 
     def library(self, _name, use_last_error=True):
         library = MagicMock()
         for name in ('OpenClipboard', 'CloseClipboard', 'EmptyClipboard', 'SetClipboardData', 'GetClipboardData',
                      'IsClipboardFormatAvailable', 'EnumClipboardFormats', 'RegisterClipboardFormatW', 'GlobalAlloc',
-                     'GlobalFree', 'GlobalLock', 'GlobalUnlock', 'GlobalSize'):
+                     'GlobalFree', 'GlobalLock', 'GlobalUnlock', 'GlobalSize', 'CountClipboardFormats',
+                     'GetClipboardOwner', 'SendMessageTimeoutW'):
             setattr(library, name, self._callable(getattr(self, name)))
         return library
 
@@ -74,6 +77,15 @@ class FakeWindows:
         formats = [0] + list(self.contents)
         position = formats.index(previous) + 1
         return formats[position] if position < len(formats) else 0
+
+    def CountClipboardFormats(self):
+        return len(self.contents)
+
+    def GetClipboardOwner(self):
+        return self.owner
+
+    def SendMessageTimeoutW(self, *_arguments):
+        return int(self.owner_answers)
 
     def RegisterClipboardFormatW(self, name):
         return self.names.setdefault(name, 49000 + len(self.names))
@@ -174,6 +186,16 @@ class ClipboardScenarios:
         self.assertFalse(self.clipboard.restore_snapshot(snapshot, token))
         self.assertEqual(self.clipboard.get_text(), "nouvelle copie")
 
+    def test_after_a_failed_copy_only_an_empty_clipboard_is_filled_again(self):
+        self.clipboard.copy_private("avant")
+        snapshot = self.clipboard.take_snapshot()
+        self.put((CF_UNICODETEXT, "nouvelle copie\0".encode('utf-16-le')))
+        self.assertFalse(self.clipboard.restore_snapshot(snapshot, None))
+        self.assertEqual(self.clipboard.get_text(), "nouvelle copie")
+        self.put()
+        self.assertTrue(self.clipboard.restore_snapshot(snapshot, None))
+        self.assertEqual(self.clipboard.get_text(), "avant")
+
     def test_an_empty_clipboard_is_emptied_again(self):
         self.put()
         snapshot, token = self.dictate()
@@ -192,6 +214,14 @@ class TestClipboardWithFakeWindows(ClipboardScenarios, unittest.TestCase):
 
     def tearDown(self):
         self.assertFalse(self.fake.is_open)
+
+    def test_a_frozen_clipboard_owner_is_not_asked_for_its_content(self):
+        self.clipboard.copy_private("avant")
+        self.fake.owner = 1234
+        self.assertTrue(self.clipboard.take_snapshot())
+        self.fake.owner_answers = False
+        with self.assertRaises(TimeoutError):
+            self.clipboard.take_snapshot()
 
     def test_waits_for_a_busy_clipboard(self):
         self.fake.busy_attempts = 5
@@ -234,7 +264,7 @@ class TestClipboardOnWindows(ClipboardScenarios, unittest.TestCase):
         self.saved = self.clipboard.take_snapshot()
 
     def tearDown(self):
-        self.clipboard.restore_snapshot(self.saved)
+        self.put(*self.saved)
 
 
 class TestPaste(unittest.TestCase):

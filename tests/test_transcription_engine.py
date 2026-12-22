@@ -534,6 +534,22 @@ class TestBackgroundLoading(unittest.TestCase):
             engine.transcribe_audio(tone(1.0))
         self.assertEqual(len(calls), 2)
 
+    def test_model_unloaded_just_before_the_run_does_not_lose_the_recording(self):
+        engine = self.ready_engine()
+        wait_for_model = engine._wait_for_model
+        unloads = [engine._unload]
+
+        def unload_after_the_check():
+            ready = wait_for_model()
+            if unloads:
+                unloads.pop()()
+            return ready
+
+        engine._wait_for_model = unload_after_the_check
+        self.failing_run(engine, [])
+        self.assertIsNotNone(engine.transcribe_audio(tone(1.0)))
+        self.assertEqual(self.build_calls, ["tiny"])
+
     def test_other_errors_do_not_reload_the_model(self):
         engine = self.ready_engine()
         calls = self.failing_run(engine, [ValueError("bad audio")])

@@ -334,15 +334,12 @@ class StateManager:
         self._refresh_ui_state()
 
     def _finish_dictations(self):
-        with self._state_lock:
-            worker = self._dictation_worker
-            unfinished = self._dictations_in_progress
-        if worker is None or not worker.is_alive():
-            return
-        if unfinished:
+        deadline = time.monotonic() + self.SHUTDOWN_WAIT_SECONDS
+        if self._audio_busy():
             print("⏳ Finishing the last dictation...")
+        while self._audio_busy() and time.monotonic() < deadline:
+            time.sleep(0.02)
         self._dictations.put(None)
-        worker.join(timeout=self.SHUTDOWN_WAIT_SECONDS)
 
     def _log_transcription(self, text: str):
         log_config = self.config_manager.get_logging_config()

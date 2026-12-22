@@ -465,10 +465,12 @@ class TranscriptionEngine:
         return texts[0] if texts else ""
 
     def _run_loaded_model(self, audio: np.ndarray, max_rows: Optional[int] = None) -> str:
-        with self._swap_lock:
-            if self._loaded is None:
-                raise TranscriptionFailedError("no model is loaded")
-            return self._run_model(self._loaded, audio, language=self.language, max_rows=max_rows)
+        while True:
+            with self._swap_lock:
+                if self._loaded is not None:
+                    return self._run_model(self._loaded, audio, language=self.language, max_rows=max_rows)
+            if not self._wait_for_model():
+                raise TranscriptionFailedError("the model could not be loaded")
 
     def _unload(self):
         with self._swap_lock:
